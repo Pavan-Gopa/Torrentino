@@ -1,3 +1,830 @@
+### [WP27-CLOSE] Human closed the step
+- Human checked the installed menu and said it works. Exact words:
+  «Ну, проверил, вроде как, все работает. Думаю, можно закрывать.»
+- WP-27.J2 is accepted on that check. The isolated tester payload was not run.
+- WP-14 and WP-15 stay deferred. Do not start them.
+
+### [WP27-RELEASE-1.0.3] published
+- At publish, the live menu check had been waived. Human later verified the installed menu and closed the step. See [WP27-CLOSE].
+- Source `fd107cdb4737edf1080612905fda2b28fe0236a2` on `native-macos`, tag `v1.0.3`.
+- App notarization `eb4ce157-c11a-49b3-ab49-bad8d4f0ad04` Accepted.
+- DMG notarization `b5cd6b7a-21a5-45ae-9791-b37b7263d0b9` Accepted.
+- Public latest: https://github.com/Pavan-Gopa/Torrentino/releases/tag/v1.0.3
+- DMG SHA-256 `1c03d37ea733cf7dde81cc011076afed1867665011cb876b21a5ca90e20d0ee3`
+- Live `releases/latest/download/appcast.xml` is 1.0.3 (4) and matches the fixed URL and the local appcast.
+- Host `spctl` assessments are disabled. Gatekeeper proof is `syspolicy_check distribution` plus stapler. `/Applications` remains 1.0.2 (3).
+
+### [WP27-QA-001] in-process green, live J2 blocked
+- Tester added 3 tests. Main reran the focused gate: 24 tests, 0 failures.
+- Live status-item proof was not run. Bundle id `com.torrentino.app` would
+  use production Application Support and the LaunchAgent.
+- Human later chose to ship 1.0.3 without that live check. See [WP27-RELEASE-1.0.3].
+
+### [WP27-REVIEW-003] J1 approved
+- Reviewer003 approved J1. Red proof matched the archived xcresult: 21 tests,
+  10 assertion failures on the revert. Restored hashes match. O1 and O2
+  passed after restore.
+- J2 must not launch the app. Bundle id `com.torrentino.app` uses production
+  Application Support and the production LaunchAgent.
+
+### [WP27-CODER-003] red proof
+- Reverted tests failed with assertion failures: 10 of 21. Restored tree
+  matches sha1 84c52553, abc4109d, 86360c99. Close check decision: review.
+- Named failures: empty pause retention, open paused row staying enabled,
+  finished body click, and row-view release after close.
+
+### [WP27-REVIEW-002] changes_requested, red proof only
+- Reviewer002 found the three fixes correct in source. J1 stays open only
+  because `fix_round` red proof is missing.
+- Next coder must fail the new pause, body-click, and release tests on the
+  unfixed behavior, then pass them after restoring the fix. Do not invent a
+  new product change unless that run exposes one.
+
+### [WP27-CODER-002] waiting_review
+- `WP27MenuCoder002` fixed the three J1 findings and returned waiting_review.
+- Close check decision: review. Guard clean. O1 21 tests, O2 134 tests, 0
+  failures. The new pause, click, and release tests executed and passed.
+
+### [WP27-REVIEW-001] changes_requested
+- J1 not approved. Three findings, all in the menu files:
+  1. `apply([])` drops this-run paused rows. The test asserts that loss.
+  2. Finished-row body click is only an `NSMenuItem.action`, which a custom
+     view does not deliver.
+  3. `onPress` captures the open row, so closing the menu does not release it.
+- Status-text drift is not a blocker. Engine, IPC, and the view model were
+  not changed.
+
+### [WP27-CODER-001] waiting_review
+- `WP27MenuCoder001` returned waiting_review. Close check decision: review.
+  Guard clean. WP-27.O1 16 tests, WP-27.O2 129 tests, 0 failures.
+- `project.pbxproj` changed (+16) even though the coder omitted it from
+  changed_files. It is in target_files.
+- Coder note: menu status text can drift from the private list status text.
+  Reviewer judges whether that breaks the contract.
+
+### [WP27-CONFIRM-001] Human confirmed, implementation starts
+- Human replied «Подтверждаю, приступай» to the delta gate. Package from
+  `WP27CompactArch5` is accepted. No ADR.
+- D2 implements. D3 ships later. Do not bump versions or run `release.sh`
+  inside D2. Do not touch Human downloads.
+
+### [WP27-ARCH-005] delta gate shown
+- Architect `WP27CompactArch5` wrote item 4 from answer `2` and removed the
+  8-row cap because the Human said every downloading row must appear.
+- Items 1-3 and 5-12 stay confirmed. Do not implement until «Подтверждаю».
+  After that, replace `target_files` with the package file list.
+
+### [WP27-ARCH-004-ANSWER] main-window pause
+- Human answered exactly `2`. A pause stays in the menu whether it was
+  pressed in the menu or the main window, until Play, completion, removal,
+  or quit. Pauses still do not appear at launch.
+- Next Architect writes item 4 from that branch and returns the delta gate.
+  Do not implement until «Подтверждаю».
+
+### [WP27-ARCH-003-AMEND] confirmed with a pause change
+- Human confirmed the gate and added relaunch behavior. Exact words are in
+  the Architect assignment. Do not treat D8 option 1 as final.
+- Downloading rows must appear after relaunch. Pauses do not appear at launch.
+  A menu-pressed pause stays until quit. Main-window Play brings the row back.
+- "Only a menu-pressed pause stays" was Main's inference. Architect left that
+  as the open question. Do not treat it as a Human decision.
+
+
+### [WP27-ARCH-003] confirmation gate shown
+- Architect `WP27CompactArch3` filled item 4 from answer `1`. No new
+  contradiction. Item 2 now shows a status when no honest percent exists.
+- Package is not confirmed. Do not implement until the Human says
+  «Подтверждаю».
+
+### [WP27-ARCH-002-ANSWER] paused rows
+- Human answered exactly `1`: a pause stays in the menu for this app run.
+- Next Architect fills gate item 4 and returns the Confirmation Gate.
+  Package is not confirmed and must not be implemented yet.
+
+### [WP27-ARCH-002] one question left
+- Architect `WP27CompactArch2` found one conflict: Q1 option 1 hides paused
+  rows, but Play needs a paused row. Other answers are consistent.
+- Candidate defect, not this item: relaunch `.checking(0)` then `.seeding(1)`
+  may look like a completion. Runtime unverified. Do not fix inside WP-27.
+
+### [WP27-ARCH-001-ANSWERS] exact Human answers
+- Q1 labeled 1.1: option 1, plus pause and play buttons in the menu so the
+  main window is not required.
+- Q2 labeled 2.1: option 1, plus click the finished row to open its folder.
+  While running, a pause button. While paused, a play button. When finished,
+  a folder button instead.
+- Q3: steady orange dot, bottom-right of the icon, while downloading. Steady
+  green dot when a download has finished. Not blinking. Logo itself unchanged.
+- Q4: only the green dot clears, and only when the Human clicks the menu-bar
+  icon and the menu opens. Main-window focus does not clear it.
+- Main did not resolve whether a paused row stays visible. That goes to the
+  next Architect consistency check.
+
+### [WP27-ARCH-001] needs_human_input
+- Architect `WP27CompactArch` returned four unanswered questions. Graph absent;
+  source used. No product edits. Checkpoint is in the architect result.
+- Next: exact Human answers, then a fresh Architect run for the Confirmation
+  Gate and Architecture Package. Do not implement from the draft.
+
+### [HUMAN-2026-10-24] WP-25 closed, WP-17 retired, WP-14 deferred
+- Human confirmed the magnet destination works. `[WP25.J2]` checked.
+- Human said the Tauri prototype is not needed. ADR-025 records retirement
+  without deletion. `Legacy/` was not touched.
+- WP-14 is a measurement campaign, not an unimplemented feature. In-process
+  SLO proxies already passed. The remaining live launch/Instruments/soak
+  gaps stay deferred; they are not required for shipped 1.0.2.
+
+### [WP26-RELEASE-1.0.2] published (2026-09-07)
+- Source `c125dad` on `native-macos` / tag `v1.0.2`.
+- App notarization `01ccc0d5-dff6-4152-963f-bdd88da516c0` Accepted.
+- DMG notarization `6cbbb460-9981-4808-a673-5c6113533b7c` Accepted.
+- Public latest: https://github.com/Pavan-Gopa/Torrentino/releases/tag/v1.0.2
+- DMG SHA-256 `d4f10284494d9b35a26048796b55e0e5255b73bc9db8d8bccfd1b5e709c38dc6`
+- Live `releases/latest/download/appcast.xml` is 1.0.2 (3), byte-identical.
+- Host `spctl --status` is assessments disabled (same as 1.0.1); Gatekeeper
+  proof via `syspolicy_check distribution` + stapler. `/Applications` not replaced.
+
+### [WP26-CANDIDATE-006] Tester J2 qa_green (2026-09-07)
+- Main verified Tester003: O1 46/0 (xcresult 12-38-47). O2 isolated
+  libtorrent smoke PASS under `/private/tmp/wp26-removal-D7C09C87-…`.
+  Manifest `name/file`; complete 16384 + partial 537 in real Trash;
+  empty name dir trashed; decoys at save/file unchanged; source
+  `.torrent` and save dir retained; no Human Movies.
+- Bug WP26-REMOVAL-NAME-PREFIX-001 closed in code. Live Debug is still
+  pre-D3. 1.0.2 blocked until Human retests a rebuilt Debug.
+
+### [WP26-CANDIDATE-006] Reviewer J1 approved (2026-09-07)
+- WP26RemovalReviewer003 verdict: approved. WP26.J1 PASS.
+- Layout: `save/name/file.path`, payloadRoot `save/name`, name dir
+  trashed only when empty, save location never an entry.
+- Sharing remains exact file path (required because single-file
+  payloadRoot is still saveLocation). Residual single-file payloadRoot
+  judged non-blocking.
+- Next: WP26.J2 / O2 isolated smoke with name directory. No Human
+  payloads. No live Debug replacement. 1.0.2 blocked.
+
+### [WP26-CANDIDATE-006] Main verifies name-prefix layout (2026-09-07)
+- Source: `RemovalManifestBuilder` prefixes `!isSingleFile` with
+  `validateName(metainfo.name)`; payloadRoot = save/name; file relative =
+  name/file.path; name directory listed so empty dir can be trashed.
+  `payloadFiles`/`payloadRoot` match. Escaping/multi-component names
+  fail closed. TransferCoordinator untouched (capture-before-await kept).
+- Tests: `testWP26MultiFilePayloadUnderNameDirectoryIsFullRemovedAndNotFalselySucceeded`
+  plants save/name/file, asserts trash of files + name dir, saveLocation
+  retained. Name-validation test for `../`, `a/b`, `.`, `..`.
+- Main O1: 46 tests, 0 failures, TEST SUCCEEDED. workflow_gates O1 pass,
+  O2 skip. security_scope: forbid_quick, full Reviewer/QA retained.
+- WP26.J1 next. Do not touch Human Movies. Do not launch over live Debug.
+  1.0.2 still blocked.
+
+### [WP26-HUMAN-001] Multi-file name directory left on disk (2026-09-07)
+- Human: Remove and delete files on a multi-file series. Task gone from
+  UI; payload folder remained under Movies.
+- Token `163F2620-D4CF-4CFD-B64F-58AD452F3328`, `delete_files=1`,
+  `isShared=false`, outcome `trashedItems:4 failedItems:[]` in 78ms.
+  Manifest paths: `Movies/<file.mkv>`. On disk:
+  `Movies/<metainfo.name>/<file.mkv>` (sizes match). Journal rows 0.
+- Root cause: `RemovalManifestBuilder` joins `saveLocation/file.path`.
+  libtorrent writes multi-file payload at `saveLocation/name/file.path`.
+  `TrashService` treats missing + nil identity as success.
+- WP26.D3 / O1 / O2 / J1 / J2 reopened. 1.0.2 blocked. Do not touch
+  Human Movies files. Coder006 assigned.
+
+### [WP26-CANDIDATE-005] Tester J2 qa_green (2026-09-07)
+- WP26RemovalTester002 independently re-ran focused suites: 187 tests,
+  0 failures, including restart surviving-writer and both await-window
+  regressions. Isolated smoke PASS. Gap-hunt: no remaining window that
+  creates a writer during commitRemoval filesystem mutation.
+- Main previously: 403 App+Agent, 0 failures; smoke
+  run-408A5942-F07F-4A15-9482-B315FD87F6DC.
+- WP26 closed. WP25.J2 remains pending. Do not launch over the live app.
+
+### [WP26-CANDIDATE-005] Reviewer approves J1 (2026-09-07)
+- WP26RemovalReviewer002: approved. Main spot-checked citations:
+  admit capture `TransferCoordinator.swift:1573-1580`; commit insert
+  `3792-3798` before DEBUG hook and `moveJournal`.
+- Residual non-blocking: `handlePauseResume` awaits persistence before
+  `admit()`; no writer in that window.
+- WP26.J2 next. Do not touch Human payloads. Do not launch over WP25.
+
+### [WP26-CANDIDATE-005] Main verifies capture-before-await (2026-09-07)
+- Source: `admit()` increments `activeAdmissions` immediately after
+  record-exists + `activeCommitRemovals` guard, before pending-token
+  awaits (`TransferCoordinator.swift` ~1555-1578). `handleCommitRemoval`
+  inserts `activeCommitRemovals` immediately after recordID + admission
+  guards, before `await moveJournal` (~3788-3816). `#if DEBUG` yield hooks
+  sit after capture at the persistence await sites; production no-op.
+- Existing restart/in-flight add/resume tests still pass. New regressions
+  `testWP26MoveJournalAwaitWindowBlocksAdmission` and
+  `testWP26AdmitRemovalTokenAwaitWindowBlocksCommitRemoval` occupy those
+  hooks, not post-capture engine resume/add.
+- Main re-ran suites after `/Volumes/DerivedDataDisk` disappeared:
+  113 App + 290 Agent = 403 tests, 0 failures (`artifact://478`).
+  Focused WPSafe+TransferSmoke: 187 tests, 0 failures (`artifact://476`).
+  Real smoke PASS: `run-408A5942-F07F-4A15-9482-B315FD87F6DC`.
+  Security-scope: none; full Reviewer/QA retained.
+- Residual for Reviewer: `handlePauseResume` still awaits
+  `removalToken`/`updateTorrentState` before `admit()`. No writer is
+  created in that window; `admit()` captures immediately afterward.
+  Do not waive a surviving writer. WP26.J1 next.
+
+### [WP26-CANDIDATE-004] Main rejects capture-after-await (2026-09-07)
+- Coder004 added `activeCommitRemovals` / `activeAdmissions` and resume/add
+  interleaving tests. Those tests can pass while the actor still races.
+- Source blocker in `handleCommitRemoval`: after resolving the pending
+  recordID the method checks `activeAdmissions`, then `await`s
+  `persistence.moveJournal`, then inserts `activeCommitRemovals`
+  (`TransferCoordinator.swift` ~3769-3787). On a single actor the only
+  race is an `await` between check and capture; `admit()` can start in
+  that window, see no removal flag, and add a writer before Trash.
+- Source blocker in `admit()`: `activeCommitRemovals` is checked, then
+  `await persistence.removalToken` runs, then `activeAdmissions` is
+  incremented (~1563-1591). `commitRemoval` can pass the admissions
+  check and mutate payload during that window.
+- Existing restart/resume/add hooks do not occupy the persistence await.
+  Require capture of both flags with no `await` between the opposing
+  check and the insert/increment; re-validate after any earlier token
+  lookup; fail closed; new regression must fail on the current ordering.
+- Coder005 assigned. ponytail_mode: lite.
+
+### [WP26-CANDIDATE-003] Main rejects pre-mutation admission gap (2026-09-07)
+- Restart regression and 183 focused tests now pass; real smoke passes.
+- Source blocker: older admit() can span commitRemoval; post-await removal
+  of a newly created handle does not prevent writes after Trash. Require
+  fail-closed exclusion of in-flight admission before payload mutation.
+- Source blocker: live-handle re-quiesce at TransferCoordinator:3830 uses
+  try? pause immediately before Trash; relevant quiescence failure must abort.
+- Coder004 assigned pre-mutation invariant and new interleaving regression.
+
+### [WP26-QA-BACKUP-001] Blocking surviving-writer race (2026-09-07)
+- Verified QA regression testWP26RestartReaddDuringCommitRemovalNeverLeavesSurvivingWriter:
+  183 focused tests, 182 passed, one deterministic failure. Concurrent restart
+  during pause await re-adds an unpaused writer; stale commit record misses it.
+- Reproduction/source evidence:
+  artifacts/wp26-verification/tester-evidence/concurrent-writer-repro.md.
+- Non-racy real-engine Trash smoke still passes (tester-smoke.log).
+- D1/O1/J1 reopened, J2 remains open; Coder003 assigned minimal admission/
+  mutation exclusion across awaits, not a special case for the tested restart.
+
+### [WP26-QA-BACKUP-001] Human-authorized failover (2026-09-06)
+- Human selected: "Запустить резервного Tester".
+- WP26RemovalTesterBackup001 dispatched with human_backup_authorization=true
+  for the same WP26.J2 filesystem/admission-race scope; no QA waiver.
+- Signed Debug build succeeded; codesign --verify --deep --strict passed:
+  artifacts/wp26-verification/DerivedData/Build/Products/Debug/Torrentino.app.
+  Build log: artifacts/wp26-verification/signed-build.log. App not launched;
+  existing Human session remains on its prior build pending final acceptance.
+
+### [WP26-QA-001] Provider unavailable; no QA verdict (2026-09-06)
+- WP26RemovalTester001 failed after 10 provider retries: qwen3.8-max at
+  capacity. No automatic cross-model fallback; product attempts unchanged.
+- Awaiting explicit Human authorization for matching backup Tester.
+- Objective gates and Reviewer approval stand; J2 and admission-race
+  verification remain open. Do not claim final safety acceptance.
+
+### [WP26-REVIEW-001] Reviewer approved; independent QA running (2026-09-06)
+- WP26RemovalReviewer001 approved J1 on real source and Main gate evidence.
+- Main is not waiving the reviewer-noted admission edge: admit() can add or
+  resume across actor awaits without consulting pending removal tokens.
+  Tester001 is checking a deterministic nil-engine/in-flight admission case
+  before J2 closure; a surviving writer or recreated payload is blocking.
+
+### [WP26-CANDIDATE-002] Main verification passed; Reviewer running (2026-09-06)
+- Corrected bounded handle-matched cache flush barrier; engine startup/pause
+  failure aborts before Trash and preserves retry. Shared save directory no
+  longer implies shared payload; partial/growing/absent files handled.
+- Objective gate runner: artifacts/wp26-verification/objective-gates.json,
+  status pass, command exit 0. 113 App + 285 Agent tests, zero failures.
+- Real production-path smoke: artifacts/wp26-verification/real-smoke.log.
+  Complete and partial payloads moved through FileManagerTrashProvider;
+  unrelated torrent/bytes retained, no recreation after further engine pump.
+- Initial host-disk ENOSPC rerun was not accepted. Same full suites passed
+  with temporary/cache output on existing DerivedDataDisk verification volume.
+- WP26RemovalReviewer001 owns J1; QA J2 remains pending. Existing running
+  WP25 application has not been replaced or restarted by this verification.
+
+### [WP26-CANDIDATE-001] changes required — Main verification (2026-09-06)
+- Exact payload overlap replaces overly broad save-root sharing; partial and
+  absent-entry handling implemented. Original imported .torrent remains
+  untouched: Human selected task plus downloaded data.
+- Blocking: EngineBridge.pause calls asynchronous pause/flush_cache and
+  returns before completion. Libtorrent torrent_handle.hpp:667-674 requires
+  cache_flushed_alert; current coordinator comment overstates the guarantee.
+- Engine startup failure must not bypass quiescence and proceed to Trash.
+- Fresh Coder002 assigned bounded barrier/retry correction, ponytail_mode=lite.
+- Security scope of six candidate paths: no hits; standard review/QA retained.
+- Independent smoke compiles; fixture-state assertion currently fails before
+  deletion. Not counted as removal proof. Disk ~257 MiB free; no unrelated
+  files or Human payloads deleted for verification.
+
+### [WP25-LAUNCH-001] Human-requested runtime launch (2026-09-06)
+- Built Debug candidate with project signing enabled; signed-launch-build.log.
+- Unsigned test bundle initially failed SMAppService registration; signed build
+  registered successfully and CLI status reports enabled / operational.
+- Running app PID 13135 and engine PID 13130 both resolve to
+  artifacts/wp25-verification/DerivedData/Build/Products/Debug/Torrentino.app.
+- Engine executable confirmed with lsof; accessibility confirms foreground
+  Torrentino window with Total: 5, rather than unavailable-service state.
+- /Applications bundle not replaced; service registration now uses this build.
+- WP25.J2 remains pending Human check of a new magnet and next-add memory.
+
+### [WP25-QA-001] qa_green — Main verified (2026-09-06)
+- WP25DestTester001 returned qa_green. Disposable-copy mutation removed only
+  query_save_path; compiled smoke ran and failed the four expected status-path
+  assertions. This proves sensitivity to RC-2, not a compilation-only failure.
+- Evidence: artifacts/wp25-verification/mutation/mutation.diff, mutated_run.log
+  and mutated_smoke.log. build.log retains an earlier failed link attempt, not
+  the successful mutation build/run used for this judgment.
+- Correct candidate: objective-gates-r5.json PASS; clean app113/agent276 and
+  native/Swift bridge/WP23 QA. No additional permanent tests from Tester.
+- Remembered destination: preference-smoke.log and six WP20AddSheetMemoryTests.
+- Cleanup: disposable preference executable/source and mutation source copies
+  removed. ADR-024 records the invariant; workflow-kit CHANGELOG untouched
+  because this is a product fix, not a workflow-kit release.
+- Human WP25.J2 remains open. No installed-app validation, release, install,
+  push or migration of existing user payloads was performed.
+
+### [WP25-REVIEW-001] approved — Main verified (2026-09-06)
+- WP25DestReviewer001 approves WP25.J1; no blocking findings.
+- Main confirmed synchronous bridge call within EngineCoordinator actor,
+  guard-last/path readback, fail-closed Swift result and retained retry operation.
+- Objective gates pass: native bridge + Swift bridge; app113/agent276; WP23 QA.
+- Evidence: artifacts/wp25-verification/objective-gates-r5.json and xcode.log.
+- Security scope12 paths: no scoped offer, forbid_quick=false; standard QA retained.
+
+### [WP25-CANDIDATE-004] changes required — Main verification (2026-09-06)
+- Xcode compilation now reaches TransferSmokeTests:4510,4539. StubTransferEngine
+  has moveCalls() at5255, not invented moveStorageCallCount(). Use existing accessor.
+- Evidence artifacts/wp25-verification/xcode.log; native and Swift bridge pass.
+
+### [WP25-CANDIDATE-003] changes required — Main verification (2026-09-06)
+- Native smoke and Swift bridge completed; gate reached Xcode compilation.
+- Swift test build fails because XCTAssertEqual autoclosures contain await
+  actor calls in new WP25 tests. Await into locals first, following suite conventions.
+- Repair both new tests, including StoredTorrent location assertion: durable
+  location is read through store.torrentLocation(torrentID:), not row.location.
+- Evidence: artifacts/wp25-verification/objective-gates-r3.json.
+
+### [WP25-CANDIDATE-002] changes required — Main verification (2026-09-06)
+- Native compilation fails: storage_move_completions_[handle] requires a
+  default constructor, but Result<void> has none. Use insert_or_assign.
+- This is a distinct compile failure, not the previous runtime failure.
+- Evidence: artifacts/wp25-verification/objective-gates.json.
+
+### [WP25-CANDIDATE-001] changes required — Main verification (2026-09-06)
+- Objective gate runner failed native smoke: 6 failures at bridge_smoke.cpp
+  lines 739, 754, 763, 766, 776, 781. Invalid-destination failure does not
+  preserve the expected path or permit successful retry.
+  Evidence: Native/TorrentinoEngineBridge/runs/smoke-2.1.1-release-20260906T142033Z/smoke.log.
+- BridgeTransferEngine.swift:177 fabricates authoritative effective path from
+  the request when the response omits it. Reject missing read-back; never seed
+  status cache from the requested path.
+- EngineBridge.h retains a convenience overload despite clean-cutover scope.
+  Migrate native callers to the specification API; wire omission remains valid.
+- moveStorageLocked uses wait_for(lock), temporarily releasing mutex_.
+  Its raw scratch_ completion ownership must survive another operation pumping
+  alerts; do not claim the whole operation is serialized while the lock is released.
+- smoke invalid-destination lane does not actually check unchanged priorities
+  or pause flags, despite its comment. Success omits exact priorities read-back.
+- Storage move failures must remain typed choose-storage/retry recoverable;
+  generic engine_failure currently maps to engineUnresponsive.
+- Scope checker: 11 supplied product paths, offer_scoped=false,
+  forbid_quick=false. Standard Reviewer/Tester flow retained.
+
+### [WP24-O7-RELEASE-CLOSURE] passed — Main verified (2026-09-06)
+- GitHub default branch `native-macos` and lightweight tag `v1.0.1` both resolve
+  to reviewed source commit
+  `0a1a0829ab5da20f4c6f7d2cf960cb153e7ba690`. The public, non-draft,
+  non-prerelease latest release is
+  `https://github.com/Pavan-Gopa/Torrentino/releases/tag/v1.0.1`.
+- Public release assets and GitHub digests:
+  - `Torrentino-1.0.1-2-macOS-arm64.dmg`:
+    `sha256:e458f099c10522d09605e44d8d0c0d7b29c5585dfe6df336867c78026d623fd8`
+  - `Torrentino-1.0.1-2-macOS-arm64.dmg.sha256`:
+    `sha256:41d61f21f5f2fca4e061b33e7e085cb503c93350c3559f86dbeb9606e89aad50`
+  - `appcast.xml`:
+    `sha256:8970cc0b72b0847d9f4b4deb5fc3c34e29e642dbf87a359e7231fd16abf537e2`
+  - `manifest-evidence.json`:
+    `sha256:33e5d227b9eaef2dc68c5f339481481c99e7505d36c1e76a682ddc09b4c4e0ba`
+- Live URLs:
+  - installer:
+    `https://github.com/Pavan-Gopa/Torrentino/releases/download/v1.0.1/Torrentino-1.0.1-2-macOS-arm64.dmg`
+  - checksum:
+    `https://github.com/Pavan-Gopa/Torrentino/releases/download/v1.0.1/Torrentino-1.0.1-2-macOS-arm64.dmg.sha256`
+  - fixed appcast:
+    `https://github.com/Pavan-Gopa/Torrentino/releases/download/v1.0.1/appcast.xml`
+  - updater appcast:
+    `https://github.com/Pavan-Gopa/Torrentino/releases/latest/download/appcast.xml`
+  - release manifest:
+    `https://github.com/Pavan-Gopa/Torrentino/releases/download/v1.0.1/manifest-evidence.json`
+- Apple notarization request IDs are
+  `32f3c96b-69f7-4207-a569-5b23e0580dd0` for the app and
+  `c7647abc-f915-4ce5-836f-cb32d7f6b824` for the DMG; both returned
+  `Accepted`, and both stapled tickets validated.
+- Sparkle 2.9.6 signed the exact public-DMG enclosure with EdDSA signature
+  `XjRpXNClXhqWfz7NSUxvvI8Wp/DtrfwvVLoSY4B27cOCFoVEMSVoU4ev9DfZ58SLoETrNzxjE/+xbq16CUkaAQ==`;
+  its public key matches embedded `SUPublicEDKey`.
+- Repository boundary: the product source commit/tag/default branch and public
+  release assets above are pushed. Canonical workflow memory remains local to
+  the heavily dirty workflow tree: targeted Git status has modified
+  `AI_Workflow_Kit/docs/AI/FEEDBACK.md` and `STATE.yaml`, while
+  `AI_Workflow_Kit/docs/STEPS.md` is a tracked symlink to local-only
+  `TORRENTINO_STEPS.md`. No additional workflow commit was created or pushed,
+  because that would mix this release evidence with 1,096 lines of accumulated
+  workflow history and unrelated local workflow/generated changes. No private
+  Sparkle key, Apple credential, DerivedData, or release output entered the
+  product source commit.
+
+### [WP24-O6-PUBLIC-INSTALLER-UPDATER] passed — Main verified (2026-09-06)
+- A fresh download from the public `v1.0.1` release had SHA-256
+  `e458f099c10522d09605e44d8d0c0d7b29c5585dfe6df336867c78026d623fd8`,
+  matched the local notarized DMG byte-for-byte, passed its public checksum
+  sidecar, passed `hdiutil verify`, passed strict DMG signature verification,
+  and passed `stapler validate`.
+- Legacy `spctl` reported the public DMG `accepted`, source
+  `Notarized Developer ID`, origin team `438UQRF7JV`, while also recording this
+  Mac's global `override=security disabled` state.
+- The freshly mounted public app reports `com.torrentino.app`, version `1.0.1`,
+  build `2`; deep strict validation passed all seven Mach-O binaries and the app
+  stapling ticket validated. `syspolicy_check distribution` returned top-level
+  and deep `notarized`, passed its Gatekeeper scan, and declared the public app
+  ready for distribution.
+- The live latest-feed URL resolves byte-for-byte to the published appcast
+  (SHA-256 `8970cc0b72b0847d9f4b4deb5fc3c34e29e642dbf87a359e7231fd16abf537e2`)
+  and advertises exact version `2`, short version `1.0.1`, and the public DMG.
+- Main separately verified the public v1.0.0 app as signed, stapled build `1`.
+  That exact prior-build bundle was launched and its in-app Check for Updates
+  command was exercised. The Human observed Sparkle offering `1.0.1`; this is
+  direct end-to-end discovery from the released build-1 application through
+  the live public feed.
+
+### [WP24-O5-PUBLIC-RELEASE] passed — Main verified (2026-09-06)
+- Lightweight tag `v1.0.1` resolves publicly to reviewed source commit
+  `0a1a0829ab5da20f4c6f7d2cf960cb153e7ba690`; `origin/native-macos` resolves
+  to the same commit.
+- GitHub release `v1.0.1` is public, non-draft, non-prerelease, and selected by
+  the latest-release endpoint:
+  `https://github.com/Pavan-Gopa/Torrentino/releases/tag/v1.0.1`.
+- Public DMG:
+  `https://github.com/Pavan-Gopa/Torrentino/releases/download/v1.0.1/Torrentino-1.0.1-2-macOS-arm64.dmg`;
+  SHA-256 `e458f099c10522d09605e44d8d0c0d7b29c5585dfe6df336867c78026d623fd8`.
+- Public appcast:
+  `https://github.com/Pavan-Gopa/Torrentino/releases/download/v1.0.1/appcast.xml`;
+  SHA-256 `8970cc0b72b0847d9f4b4deb5fc3c34e29e642dbf87a359e7231fd16abf537e2`.
+- The checksum sidecar and evidence manifest are also public. GitHub's asset
+  digests exactly match fresh-download SHA-256 values; the downloaded DMG and
+  appcast compare byte-for-byte with the locally verified artifacts, and the
+  public sidecar validates the public DMG.
+
+### [WP24-O4-SPARKLE-APPCAST] passed — Main verified (2026-09-06)
+- Pinned Sparkle 2.9.6 `generate_appcast` signed
+  `Torrentino-1.0.1-2-macOS-arm64.dmg` using secure Keychain account
+  `Pavan-Gopa-Torrentino`; no private key material was read, exported, logged,
+  copied, or committed.
+- XML validation passed. The item advertises `sparkle:version` `2`, short
+  version `1.0.1`, minimum macOS `13.0`, hardware `arm64`, and exact enclosure
+  `https://github.com/Pavan-Gopa/Torrentino/releases/download/v1.0.1/Torrentino-1.0.1-2-macOS-arm64.dmg`.
+- Enclosure length `11370944` exactly equals the notarized DMG byte length.
+  Sparkle `sign_update --verify` returned success for the generated EdDSA
+  signature.
+- The secure account public key and production app `SUPublicEDKey` both equal
+  `2aZihX3u9EefwO03jIqYOLGhKVnx/+yPs9i688UwxvE=`.
+- Signed appcast SHA-256:
+  `8970cc0b72b0847d9f4b4deb5fc3c34e29e642dbf87a359e7231fd16abf537e2`.
+
+### [WP24-O3-NOTARIZED-RELEASE] passed — Main verified (2026-09-06)
+- Production ran only from detached clean source commit
+  `0a1a0829ab5da20f4c6f7d2cf960cb153e7ba690`. The unchanged release pipeline
+  archived/exported Developer ID build `1.0.1 (2)` for `com.torrentino.app`;
+  the app executable is thin `arm64`.
+- Apple accepted app notarization submission
+  `32f3c96b-69f7-4207-a569-5b23e0580dd0` and DMG submission
+  `c7647abc-f915-4ce5-836f-cb32d7f6b824`. Fresh `notarytool info` queries
+  returned `Accepted` for both.
+- Deep strict verification passed for the app and all seven embedded Mach-O
+  binaries. App and DMG use Developer ID team `438UQRF7JV`; hardened runtime is
+  present, secure timestamps are present, and both notarization tickets are
+  stapled and pass `stapler validate`.
+- The final DMG passes its sidecar check and `hdiutil verify`. SHA-256:
+  `e458f099c10522d09605e44d8d0c0d7b29c5585dfe6df336867c78026d623fd8`.
+  The notarization ZIP SHA-256 is
+  `65acbad4eb74c3c8f5660889d616c63bfe05b3a8c53e4e57046856308a974375`.
+- `syspolicy_check distribution` passed the exported app and a separately
+  mounted DMG copy: top-level and deep policy both matched `notarized`, the
+  Gatekeeper scan passed, and Apple reported the app ready for distribution.
+  Exported and mounted bundle contents compare exactly.
+- This Mac has the global legacy `spctl` switch disabled. The fail-closed script
+  therefore stopped at its explicit `spctl --status` guard after successful
+  archive, notarization, stapling, checksum, and DMG integrity work; it did not
+  report an artifact rejection. The current Apple distribution checker supplied
+  the substantive Gatekeeper proof without weakening or modifying the script.
+- Evidence manifest:
+  `/tmp/Torrentino-release-1.0.1-2/artifacts/release/1.0.1-2/evidence/manifest-evidence.json`.
+
+### [WP24-O2-SOURCE-PUBLICATION] passed — Main verified (2026-09-06)
+- Selective commit `0a1a0829ab5da20f4c6f7d2cf960cb153e7ba690`
+  (`fix: harden torrent add pipeline for 1.0.1`) contains exactly 20 reviewed
+  WP-23 product/test/release-metadata paths: +1726/-150.
+- Staged diff whitespace and credential-pattern scans passed. Unrelated
+  `WP18FinderServicesTests.swift`, workflow/`.omp`, root docs/version files,
+  generated output, release artifacts, and secret material were not staged.
+- Push fast-forwarded GitHub default branch `native-macos` from
+  `5df22a5ddbc52e181fe0f47f2278ad8d4a8afa5c` to the exact commit above.
+  Public commit:
+  `https://github.com/Pavan-Gopa/Torrentino/commit/0a1a0829ab5da20f4c6f7d2cf960cb153e7ba690`.
+- A detached clean release worktree at that commit passed
+  `VERSION=1.0.1 BUILD_NUMBER=2 bash scripts/release.sh preflight`; its
+  materialized libtorrent prefix is ignored build input, not source.
+- The original working tree remains intentionally dirty with excluded Human
+  workflow/test work; release production continues only from the clean detached
+  commit.
+
+### [WP24-J1-RELEASE-REVIEW] approved — Reviewer (2026-09-06)
+- `WP24ReleaseReviewer001` approved WP24.D1/J1 and authorized the intended
+  selective WP-23 + release-metadata source commit to proceed.
+- Reviewer independently confirmed all 16 build numbers are `2`, all 16
+  marketing versions are `1.0.1`, build 2 is newer than the public Sparkle
+  build 1, and Info.plist consumes both project settings.
+- Developer ID/export/hardened-runtime/entitlement settings, Sparkle 2.9.6 pin,
+  the single HTTPS feed, embedded public key, updater wiring, release script,
+  and `Legacy/` remain unchanged by WP-24.
+- Review evidence confirmed the 387/387 XCTest result and deterministic bridge
+  smoke. Publication must exclude
+  `Native/Tests/TorrentinoAppTests/WP18FinderServicesTests.swift`, root
+  documentation/version dirt, workflow/Graphify/generated paths, and secrets.
+- Non-blocking release condition: invoke the unchanged release pipeline with
+  explicit `VERSION=1.0.1` and `BUILD_NUMBER=2`.
+- Full result: `agent://WP24ReleaseReviewer001`.
+
+### [WP24-O1-RELEASE-SOURCE-GATES] passed — Main verified (2026-09-06)
+- Clean arm64 DerivedData build plus serial
+  `TorrentinoAppTests`/`TorrentinoEngineAgentTests` passed 387/387 with zero
+  failures or skips. Result bundle:
+  `artifacts/tests/WP24SourceQA-20260906.xcresult`.
+- The built app reports bundle `com.torrentino.app`, short version `1.0.1`,
+  build `2`, and thin `arm64`.
+- Deterministic bridge smoke PASS; selected-domain progress evidence remains
+  `0 / 16384`, `32768 / 49152`, `49152 / 49152`. Log:
+  `Native/TorrentinoEngineBridge/runs/smoke-2.1.1-release-20260906T031402Z/smoke.log`.
+- `git diff --check -- Native scripts` and `git diff --exit-code -- Legacy/`
+  both passed. Updater tests are included in the green suite; runtime feed is
+  the single HTTPS GitHub latest-release URL.
+- The secure Sparkle account `Pavan-Gopa-Torrentino` resolves to
+  `2aZihX3u9EefwO03jIqYOLGhKVnx/+yPs9i688UwxvE=`, exactly matching
+  `SUPublicEDKey`. The current live appcast is confirmed at internal version
+  `1`, so build `2` is monotonic.
+- Developer ID identity `6427E7B0A5E82AC924E64F9BDAF49D21994B6281`
+  remains available. Release preflight intentionally follows the clean source
+  commit under WP24.O2 because it rejects all uncommitted product files.
+
+### [WP24-D1-RELEASE-METADATA] waiting_gates — Main verified (2026-09-06)
+- Coder `WP24ReleaseCoder001` changed only the requested build-number
+  assignments in `Native/Torrentino.xcodeproj/project.pbxproj`.
+- Main counted 16 `CURRENT_PROJECT_VERSION` assignments, all exactly `2`, and
+  16 `MARKETING_VERSION` assignments, all exactly `1.0.1`; no stale build-1
+  assignment remains.
+- The full working-tree diff for the project file also contains the previously
+  verified WP-23 test registration and marketing-version changes; these were
+  not attributed to the WP-24 Coder. `Legacy/` diff is empty.
+- Coder artifact: `agent://WP24ReleaseCoder001`. Source gates remain pending.
+
+### [WP23-O3-FINAL-GATES] passed — WP-23 complete (2026-09-06)
+- Fresh DerivedData serial XCTest run with
+  `-parallel-testing-enabled NO` passed: TorrentinoAppTests 113/113 and
+  TorrentinoEngineAgentTests 274/274. Result bundle:
+  `artifacts/tests/WP23FinalQA-20260906.xcresult`.
+- Final deterministic bridge smoke PASS:
+  `Native/TorrentinoEngineBridge/runs/smoke-2.1.1-release-20260906T024341Z/smoke.log`
+  records `0 / 16384`, `32768 / 49152`, and `49152 / 49152`.
+- Final `test_wp23_add_pipeline.sh` PASS: 4 app + 14 agent tests.
+  `git diff --exit-code -- Legacy/` PASS. `workflow_gates.py` reports
+  `no_commands` because WP-23 gates are prose; Main executed every stated
+  command directly.
+- Human runtime validation and dedicated Tester are green. Delivered artifact
+  identity remains executable SHA-256
+  `b0642847e336d34557a60115c20ef0786fed757c6b13c03a0be2b7876894635e`
+  and ZIP SHA-256
+  `16bf9542bb94b84edd6268322b94f132edb0eb39ae4229e8cebf6f3f75d8446e`.
+- WP-23 is closed locally. No checkpoint commit, tag, or push was created:
+  those operations were not explicitly authorized; the current branch is
+  `chore/install-pavans-workflow-20260810`, not the configured
+  `native-macos` branch.
+
+### [WP23-O2-CORRECTIVE-TESTER] qa_green — WP23ProgressTester002 (2026-09-06)
+- Fresh dedicated Tester returned `qa_green`: 19 passes, 0 failures, no new
+  tests, and no file modifications.
+- `bash Native/TorrentinoEngineBridge/scripts/test_bridge_headless.sh` PASS.
+  Evidence in
+  `Native/TorrentinoEngineBridge/runs/smoke-2.1.1-release-20260906T023810Z/smoke.log`:
+  selected-domain partial `0 / 16384`, all-selected partial
+  `32768 / 49152`, complete `49152 / 49152`.
+- `bash Native/TorrentinoEngineBridge/scripts/qa/test_wp23_add_pipeline.sh`
+  PASS: 4 app tests + 14 agent tests; `/tmp/wp23_test.log` records
+  `** TEST SUCCEEDED **`.
+- Main independently verified the smoke log, the QA log, the unchanged
+  `status.total_wanted_done / status.total_wanted` bridge mapping, and a clean
+  `git diff --exit-code -- Legacy/`. Full serial suites remain Main-owned
+  under WP23.O3.
+
+### [WP23-J2-HUMAN-VALIDATION] approved — corrected Debug 1.0.1 (1) (2026-09-06)
+- Human retested the corrected bundle from `build/wp23-debug/Torrentino.app`
+  after the requested selected-file scenario and reported «все хорошо».
+- This closes the runtime false-complete reproduction for the bundle whose
+  executable SHA-256 is
+  `b0642847e336d34557a60115c20ef0786fed757c6b13c03a0be2b7876894635e`
+  and ZIP SHA-256 is
+  `16bf9542bb94b84edd6268322b94f132edb0eb39ae4229e8cebf6f3f75d8446e`.
+- WP23.J2 approved. Dedicated corrective Tester remains required before
+  WP-23 closure/checkpoint.
+
+### [WP23-O1-CORRECTED-DEBUG-BUILD] waiting_human — Debug 1.0.1 (1) (2026-09-06)
+- Corrected post-D3 bundle copied from Main's clean verified build to
+  `build/wp23-debug/Torrentino.app`; ZIP:
+  `build/wp23-debug/Torrentino-1.0.1-debug.zip`. These files replace the
+  earlier 1.0.1 (1) build at the same paths.
+- Verified bundle identity: CFBundleShortVersionString 1.0.1,
+  CFBundleVersion 1, `com.torrentino.app`, thin arm64. Developer ID signature
+  for Stichting Kadamba Foundation (438UQRF7JV) passes
+  `codesign --verify --deep --strict`; ZIP integrity passes.
+- Corrected executable SHA-256:
+  `b0642847e336d34557a60115c20ef0786fed757c6b13c03a0be2b7876894635e`.
+  Corrected ZIP SHA-256:
+  `16bf9542bb94b84edd6268322b94f132edb0eb39ae4229e8cebf6f3f75d8446e`
+  (12,888,907 bytes).
+- Source/runtime evidence before packaging: deterministic bridge smoke PASS
+  (`0 / 16384` with skipped data present), clean arm64 build, serial
+  TorrentinoAppTests 113/113 and TorrentinoEngineAgentTests 274/274, WP-23
+  QA script PASS (4 app + 14 agent), Reviewer approved. Finder revealed the
+  corrected app. No notarization, DMG, appcast, publication, commit, or push.
+- Dedicated Tester and closure remain paused until Human runtime validation
+  of WP23.J2 on this corrected bundle.
+
+### [WP23-J1-PROGRESS-REVIEW] approved — WP23ProgressReviewer002 (2026-09-06)
+- Exact selected-domain pair approved: bridge writes
+  `downloaded-bytes = total_wanted_done` with `total-size = total_wanted`;
+  the JSON key, int64 DTO shape, `-1` failure sentinel, and downstream cache
+  semantics remain wire-compatible. No `total_done` or session
+  `total_download` fallback remains on the public selected-progress path.
+- Regression approved as deterministic and network-independent: priority-0
+  data present gives `0 / 16384`, selecting all gives `32768 / 49152`, and
+  writing the selected file plus recheck gives `49152 / 49152`. The old
+  mapping would fail phase 1.
+- No material regression to strict/durable selection, destination integrity,
+  confirm-before-download, or ADR-022 magnet preflight. Residual mixed-piece
+  boundary accounting risk is bounded and cannot recreate the Human's
+  full-file false-complete symptom. Verdict: approved; validation skipped as
+  assigned, with Main's O1 evidence treated separately.
+
+### [WP23-D3-PROGRESS-FIX] waiting_review — Main verified (2026-09-06)
+- Coder WP23ProgressCoder004 changed the bridge `downloaded-bytes` source from
+  `torrent_status.total_done`/session `total_download` to the matching wanted
+  numerator `torrent_status.total_wanted_done`; JSON key and DTO shape stay
+  unchanged, and `total-size` remains `torrent_status.total_wanted`.
+- Added a deterministic headless two-file regression: 32768 bytes of the
+  priority-0 file exist, the selected 16384-byte file is absent, and public
+  progress is `0 / 16384` rather than false-complete. It also proves ordinary
+  all-selected partial `32768 / 49152` and complete `49152 / 49152` states.
+- Main verification: `test_bridge_headless.sh` PASS with exact evidence above;
+  clean arm64 build SUCCEEDED; serial TorrentinoAppTests 113/113 and
+  TorrentinoEngineAgentTests 274/274; WP-23 QA script PASS (4 app + 14 agent);
+  `Legacy/` diff empty. `workflow_gates.py` reported `no_commands` because the
+  card expresses O1 as prose, so Main executed each stated gate directly.
+
+### [WP23-D3-HUMAN-RETEST] reopened — selected-byte counter mismatch (2026-09-06)
+- Human runtime evidence from Debug 1.0.1 (1): only the first 13.29 GB file
+  was selected; the row displayed `13.29 GB of 13.29 GB` while State remained
+  Downloading and ingress stayed near 4 MB/s. This is ground truth; no
+  duplicate reproduction was run.
+- Main source trace: `EngineBridge.cpp` maps `downloaded-bytes` from
+  `torrent_status.total_done` but maps `total-size` from
+  `torrent_status.total_wanted`. Libtorrent documents `total_done` as all
+  bytes present, including priority-0 pieces; the matching selected-file
+  numerator is `total_wanted_done`. The UI clamp therefore exposes the bridge
+  mismatch rather than causing it.
+- WP23.D3, WP23.O1, and WP23.J1 reopened. Fix scope: wanted-byte mapping plus
+  a deterministic bridge regression; no release, checkpoint, or unrelated
+  workflow lane.
+
+### [WP23-LOCAL-DEBUG-BUILD] superseded — initial Debug 1.0.1 (1) (2026-09-04)
+- Human: build first so they can install/test; everything else after.
+- Kind: Debug (not archive/export/notarize). Version bump: MARKETING_VERSION
+  1.0.1, CURRENT_PROJECT_VERSION 1 (Human chose 1.0.1 (1)).
+- This initial artifact was replaced in place on 2026-09-06 by
+  `[WP23-O1-CORRECTED-DEBUG-BUILD]`; the current files under
+  `build/wp23-debug/` no longer have the hashes below.
+- Historical fingerprint: HEAD 5df22a5 + dirty WP-23 tree; executable SHA-256
+  `52720c3f6e2209d8a82baae1d06b85e8a678744ae08f2ba2f8f8960a1aa1e8bc`;
+  ZIP SHA-256
+  `fe8eae7a0100536ebe1956e36a56da4c554c74358bebcbee4b01eedb25e8f67a`
+  (12,867,459 bytes). DerivedData `/tmp/WP23UserBuild`.
+- No commit, no release, no Sparkle/appcast. This note is historical and must
+  not be used to identify the corrected Human-retest bundle.
+
+### [WP23-O1-QA] qa_green — Tester WP23Tester001 (2026-09-03)
+- Independent final QA (7m7s): clean-DD build; serial full suites 387/387
+  (TorrentinoAppTests + TorrentinoEngineAgentTests), 0 failed, verified by
+  Main in artifacts/tests/WP23QA.xcresult (result: Passed, 387 passed /
+  0 failed / 0 skipped); QA script test_wp23_add_pipeline.sh PASS.
+- Tester added 2 real coverage tests in the approved WP23 agent test file:
+  duplicate commit with a different save location fails typed
+  volumeUnavailable with no silent re-add; live-handle save_path divergence
+  fails resume typed with health waitingForVolume. Both strengthen the D4
+  destination-integrity contract; product source untouched.
+- Main verified evidence against the bundle and git diff; WP23.O1 closed.
+
+### [WP23-J1-RE-REVIEW] approved — Reviewer WP23Reviewer001 round 2 (2026-09-03)
+- R1/R2/R3 all confirmed fixed in source. Missing/corrupt selection row =
+  legacy all-normal (filePriorities omitted, full-size totals); explicit
+  stored map = default-deny with empty commit persisting all-skip. HTTP(S)
+  .torrent URLs inspect then enter the same destination/selection sheet
+  gate (no auto-commit). Restore spy uses a fresh coordinator, asserts
+  add-spec priorities and no resume before apply, plus legacy-missing vs
+  explicit-empty tests. No remaining issues. WP23.J1 evidence chain
+  complete pending Tester QA (WP23.O1 already green twice independently).
+
+### [WP23-FIX-ROUND-001] waiting_review — Main verified (2026-09-03)
+- Coder WP23FixCoder003 (9m45s) fixed all three review issues:
+  R1: missing torrent_file_selection row = legacy all-normal (restore
+  leaves fileSelection [] and makeSpecification omits filePriorities →
+  libtorrent default); explicit stored row = strict default-deny with the
+  complete effective map persisted on every commit/setFileSelection
+  (empty selection persists an explicit all-skip row). R2: HTTP(S)
+  .torrent URL adds now run through inspectTorrentFileURL → the same
+  preview/selection/destination sheet flow (beginURLInspection), no
+  auto-commit. R3: real restore spy test (persist → new coordinator →
+  restoreFromPersistence → spec carries exact stored vector, no resume
+  before apply); corrupt-payload test asserts legacy all-normal rebuild;
+  new legacy-record and explicit-empty-row tests.
+- Main verification: diff inspected against R1/R2/R3 line-by-line; clean-DD
+  build SUCCEEDED; serial suites 113/113 app + 272/272 agent green; QA
+  script PASS 4/4 + 12/12; Legacy/ diff empty.
+
+### [WP23-D5-REVIEW-001] changes_requested — Reviewer WP23Reviewer001 (2026-09-03)
+- Gates 1,2,3,4,7,8,9 pass in source (fail-closed saveLocation, additive
+  DTO/migration, no progress synthesis, read-back barrier + handle removal on
+  failure, scope clean, meaningful tests, no preselect-all).
+- R1 (blocking, D5/D2): missing torrent_file_selection row coalesces to []
+  and admission then ships an all-zero vector → silent mass skip after
+  upgrade. Missing payload ≠ explicit empty selection; legacy default must
+  be all-normal (omit filePriorities on re-add or backfill v4 rows), and the
+  effective complete map must be persisted on every commit/setFileSelection.
+- R2 (blocking, D5/D1): HTTP .torrent URL add path commits with default []
+  fileSelection (no preview, sheet gate bypassed) → all-zero vector, add
+  "succeeds" but downloads nothing. URL path must run through the same
+  selection gate or commitAdd must fail-closed on empty selection with
+  metainfo present.
+- R3 (non-blocking but required before J1): restore-ordering test never
+  calls restoreFromPersistence; corrupt-payload test doesn't assert
+  fileSelection == [] after rebuild. Add a real restore spy.
+
+### [WP23-D5-STRICT-SELECTION] waiting_review — Main verified (2026-09-03)
+- Human directive: only explicitly checked files download; nothing else may
+  be added or start downloading.
+- Delta coder WP23D5Coder002 (attempt 1 blocked on TransferSmokeTests.swift
+  outside target_files — Main expanded authorization, it was already in the
+  parent D-lane target list; attempt 2, 5m5s): preview no longer preselects
+  all files (apply success sets []); sheet canCommit requires non-empty
+  selection when preview has files (magnet + .torrent paths); engine flips
+  to default-deny — unified prioritiesVector(for:selection:) helper used by
+  all four call sites (commit spec, setFileSelection, admission, restore),
+  unmapped file → 0, explicitly .normal → 4; effectiveTotalBytes: empty
+  selection → 0 bytes. Legacy TransferSmokeTests fixtures updated to the
+  strict contract (guard/ordering/durable assertions preserved).
+- Main verification: independent clean-DD build SUCCEEDED; serial full
+  suites 113/113 app + 269/269 agent green; Legacy/ diff empty.
+### [WP23-ADD-PIPELINE-CODER] waiting_review — Main verified (2026-09-03)
+- Human bug report: (1) UI showed "18.5 GB of 18.5 GB" while 6.2 MB/s kept
+  downloading; (2) new .torrent landed in Downloads or duplicated; (3) file
+  selection lost on restart; (4) download started before confirmation.
+  Human decision (ADR-023): confirm-before-download, no temp+move.
+- Main root-cause evidence: silent configuredSaveLocation fallback
+  (TransferCoordinator commit path), selection never persisted (no schema
+  column; restore hardcoded fileSelection: []), applying(status:) synthesized
+  effectiveTotal from downloaded/fraction, re-admission re-add could diverge
+  from live handle save_path.
+- Coder WP23Coder001 (49m42s): mandatory saveLocation (typed invalidPayload
+  fault, no silent fallback); AddSpecificationDTO.filePriorities applied at
+  add time behind the same exact get_file_priorities read-back barrier
+  (apply failure removes the just-added handle — fail closed); schema v4
+  torrent_file_selection envelope with tolerant decode; restore reads
+  selection and re-applies the vector before resume; savePath added to
+  EngineAlertDTO/status; admission rejects diverged live save_path with
+  typed volumeUnavailable + moveStorage recovery; isCompleted now requires
+  seeding/idle (no completed projection while rate > 0); sheet canCommit
+  requires a destination and surfaces the engine default explicitly; magnet
+  preflight (ADR-022) untouched; Legacy/ diff empty.
+- Main verification: independent clean-DerivedData build SUCCEEDED; full
+  TorrentinoAppTests 111/111 + TorrentinoEngineAgentTests 266/266 green in
+  serial reruns after one unrelated parallel-worker crash flake
+  (testStaleLifecycleCannotReplaceCurrentMagnetState passed focused and in
+  serial reruns); QA script test_wp23_add_pipeline.sh PASS (coder evidence
+  377/0 full suite; 8/8 WP23 tests).
+- Human directive mid-lane (2026-09-03): STRICT selection (WP23.D5) — only
+  explicitly checked files may download. Preview currently preselects ALL
+  files (AddTorrentInspectionResultApplication.success sets
+  Set(preview.files)) and unmapped priority defaults to .normal
+  (effectiveTotalBytes selectionMap[file.path] ?? .normal). Delta routed to
+  a fresh Coder before Reviewer.
 ### [WP21-REMOVE-DELETE-FILES-DONE] approved after confirmation lifecycle fix (2026-08-22)
 - Human request: context menu keeps normal Remove and adds destructive
   «Remove and Delete Files…».
@@ -4658,3 +5485,709 @@ N/A — no changes requested.
   frontmost, and observed the app plus `TorrentinoEngineAgent` running. The
   friend-validation build remains open.
 
+
+### [WP22-D10-REVIEW-001] Changes requested — unavailable event isolation
+- Human evidence: the real app showed 100 synthetic `Demo Archive` rows.
+- Coder removed both production fixture injections, `usingFixture`, the
+  fixture-only UI branches and `fixture.note`. Main independently verified
+  focused XCTest 3/3 and `test_wp08_fixture_perf.sh` green.
+- Reviewer found one correctness gap: `usingFixture` also isolated delayed
+  events. After `enterEngineUnavailableState()` resets revision/instance, a
+  delayed `torrentAdded`, revision-1 delta or lifecycle-ready event can repopulate
+  rows, clear the unavailable note and trigger notifications before a successful
+  authoritative snapshot.
+- Required retry: add a non-demo unavailable latch set on transport failure and
+  cleared only by successful `fetchFullSnapshot()`. While latched, ignore
+  torrent add/update/remove and lifecycle events and emit no snapshot
+  notifications. Keep Restart, app-activation refresh and reconnect recovery
+  enabled. Extend the behavioral test for delayed events and clearing seeded
+  stale state.
+
+### [WP22-D10-REVIEW-001] Closed
+- Coder added a transport-unavailable event latch, invalidated older snapshot
+  generations on entry, and reopens event delivery only after a current
+  authoritative snapshot succeeds.
+- The behavioral test seeds a real row/lifecycle, enters unavailable, injects
+  delayed add/delta/ready events, and proves the library stays empty with the
+  truthful unavailable note.
+- Main reran focused XCTest 3/3 and `test_wp08_fixture_perf.sh`; all green.
+- Reviewer R2 verdict: approved.
+
+### [WP22-D8-REVIEW-001] Changes requested — lifecycle race and ownership defects
+- Reviewer approved IPC shape, actor isolation and .torrent Show Existing, but
+  found five material coordinator defects:
+  1. Successful magnet commit deletes the promoted handle:
+     `removePendingInspection` always calls `engine.remove` on the engineID even
+     after the handle transferred to the durable record.
+  2. Inspecting a magnet already in the library takes ownership of the live
+     info-hash handle (production duplicate recovery returns the existing id
+     without metadata-only marking), so cancel/TTL/Show Existing can destroy the
+     library torrent. Show Existing also runs only after readyToCommit.
+  3. Await-point races: cancel/TTL can remove the handle while
+     `commitMetadataOnly` is in flight; poll can resurrect a cancelled/expired
+     operation with a stale engineID after its await.
+  4. Metadata readiness accepts any parseable resume blob without the existing
+     identity/canonical-metainfo gate; stub auto-plant can flip phase with the
+     wrong file list.
+  5. Tests do not defend these contracts (no handle-survival assertion after
+     commit; durable-duplicate inspect uses a distinct stub id; missing typed
+     commit-during-retrieving, identity-mismatch, commit-failure-retryable, TTL
+     and cancel-no-invalidation coverage).
+- Required retry: drop the pending mapping after successful commit without
+  engine.remove; never engine.remove an ID owned by a durable record; run Show
+  Existing before the readyToCommit guard; mark operations in-flight (or bump a
+  generation) before awaits and re-validate after; reuse parseResumeMetainfo +
+  matchesExpectedIdentity and persist only canonical torrent bytes; strengthen
+  the test block for every listed contract.
+
+### [WP22-D8-REVIEW-001] Closed
+- Coder R4 fixed all five defects in TransferCoordinator: pending mapping drops
+  without engine.remove for record-owned handles; duplicate-magnet inspect
+  short-circuits to Show Existing before any engine.add; poll/commit mark
+  in-flight and bump a generation with post-await re-validation; metadata
+  readiness uses parseResumeMetainfo + matchesExpectedIdentity and persists
+  only canonical torrent bytes.
+- The D8 test block now defends every contract: handle survival after commit
+  (removedCount==0), duplicate Show Existing with zero extra engine.add, typed
+  commit-during-retrieving failure, identity-mismatch stays retrieving,
+  retryable commitMetadataOnly failure, TTL orphan cleanup without real-time
+  sleeps, and cancel with zero inspectionInvalidated events.
+- Main independently reran 13/13 focused D8 tests and the file-selection gate;
+  Reviewer R2 verdict: approved.
+
+### [WP22-D8-QA-001] Closed
+- Fresh Tester mapped ADR-022 against coordinator, bridge, IPC and the 13-test
+  lifecycle block, then added one missing observable assertion: magnet preflight
+  leaves the durable store empty until explicit commit.
+- Focused arm64 XCTest: 19/19 passed, 0 failed. Main verified the xcresult at
+  `build/DerivedData/Logs/Test/Test-Torrentino-2026.08.24_22-23-49-+0530.xcresult`.
+- Main reran `test_wp07_file_selection.sh`: 6/6 passed, `RESULT: PASS`.
+- Verdict: `qa_green`. `WP22.D8` is closed; next card is `WP22.D9`.
+
+### [WP22-D9-IMPLEMENTATION-001] Main verification
+- Coder removed `addMagnet` and all three app callers; AppDelegate and plain-text
+  drop now present one pending magnet token instead of committing.
+- Main inspected the app lifecycle and verified the fresh arm64 xcresult:
+  25/25 focused WP18/WP20/D9 tests passed, 0 failed.
+- Reviewer must adjudicate cancellation after late inspect replies, replacement
+  between magnet and local-file sources, stale local-inspection invalidation,
+  bounded cancellation ownership, and case-insensitive magnet schemes.
+
+### [WP22-D9-REVIEW-001] Changes requested — routing and ownership races
+- Case-sensitive `hasPrefix("magnet:")` gates reject valid uppercase/mixed-case
+  schemes after `InboundURL` already classified them as magnets.
+- A superseded initial inspect response is discarded without cancelling its D8
+  operation; cancellation must avoid killing a same-ID current reuse.
+- `cancelledMagnetOperations` is unbounded and can suppress cancellation when
+  D8 reuses a live operation ID; state clearing already makes double abandon
+  idempotent, so the set must be removed.
+- Magnet↔local-file replacement does not explicitly transfer ownership:
+  magnet start fails to invalidate a local inspection generation, and local
+  file start fails to abandon the owned magnet operation.
+- Required retry: fix all four roots and add focused tests for mixed-case routes,
+  stale/reused IDs, reused-ID abandon, and both cross-source replacement races.
+
+### [WP22-D9-REVIEW-001] Retry interruption
+- `WP22D9AddPreviewCoderR2` was cancelled after prolonged analysis with no
+  source changes. This runtime stall is not a product attempt or repeated
+  failure. A fresh primary Coder continues implementation attempt 2.
+
+### [WP22-D9-REVIEW-001] Coder R2 candidate
+- One shared `MagnetURIRouting` gate now accepts schemes case-insensitively in
+  browser, paste/drop and Add sheet routes.
+- Removed the lifetime cancellation set; abandon clears state synchronously and
+  sends one cancel for the removed operation.
+- Stale successful inspect replies cancel distinct orphan IDs but preserve a
+  same-ID current owner.
+- Magnet/local source changes now explicitly invalidate inspection generation
+  and abandon the prior magnet operation.
+- Main inspected the fixes and verified `/tmp/wp22-d9-retry.xcresult`:
+  26/26 focused arm64 tests passed, including seven new regression cases.
+
+### [WP22-D9-REVIEW-001] Closed
+- Reviewer R2 approved the shared case-insensitive routing gate, single-shot
+  cancellation without a lifetime set, stale distinct-ID cleanup with same-ID
+  ownership preservation, and explicit magnet/local source handoff.
+- Reviewer verified the nil-operationID and cancel-versus-replacement orderings
+  against MainActor and TransferCoordinator actor sequencing.
+- Verdict: `approved`. Focused Tester QA is next.
+
+### [WP22-D9-QA-001] Closed
+- Fresh Tester reran the exact D9 app-shell slice: 26/26 arm64 tests passed,
+  0 failed and 0 skipped; Main verified `/tmp/wp22-d9-tester-20260825.xcresult`.
+- Coverage defends one-shot cold/warm and paste/drop routing, mixed-case schemes,
+  retrieving/ready commit gating, exact selection/destination/start mode,
+  cancellation/reuse/stale-ID ownership, failures, source replacement and
+  promoted-handle survival.
+- No test changes or product bugs. Live `open magnet:` window smoke remains
+  explicitly owned by `WP22.D6`/`WP22.O1`.
+- Verdict: `qa_green`. `WP22.D9` is closed.
+
+### [WP22-D6-IMPLEMENTATION-001] Candidate verification
+- Coder found no product-source defect and preserved the existing
+  AppDelegate-owned fallback window candidate.
+- Added deterministic coverage that an existing surfaced SwiftUI-scene stand-in
+  is adopted rather than accompanied by a fallback.
+- Main verified the fresh arm64 xcresult:
+  `/tmp/wp22d6-wp18-finder-services-20260825-015554.xcresult`, 11/11 passed.
+- Key/frontmost status is intentionally deferred to the built-app runtime smoke;
+  xctest runs with activation policy prohibited and cannot prove WindowServer focus.
+
+### [WP22-D6-REVIEW-001] Changes requested — cold scene duplication
+- `ensureMainWindowAndActivate` requires `canBecomeMain` before adopting the
+  titled SwiftUI scene window, but the host reports false until first order-front.
+  Cold activation can therefore create a fallback beside the real scene.
+- `windowShouldClose` and Dock reopen handling do not prevent initial SwiftUI
+  scene materialization after fallback activation.
+- The new adoption test covers an already-surfaced window, not the cold
+  never-shown predicate; the fallback test also leaves its window retained.
+- Required retry: adopt a main-titled cold scene without `canBecomeMain`,
+  materialize/adopt before fallback construction, and tear down every test window.
+
+### [WP22-D6-REVIEW-001] Coder R2 candidate
+- `ensureMainWindowAndActivate` now un-hides/activates first and adopts any
+  product-main-titled window without requiring it to have been shown already;
+  fallback construction remains the single last-resort NSWindow lane.
+- Cold adoption test leaves the scene stand-in unshown, counts every titled
+  sibling, and both window tests close every created window.
+- Main verified `/tmp/wp22d6-wp18-finder-services-20260825-022117.xcresult`:
+  11/11 arm64 tests passed, 0 failed/skipped.
+
+### [WP22-D6-REVIEW-001] Closed
+- Reviewer R2 approved title-based adoption of the unshown SwiftUI main scene,
+  the single retained fallback lane, AppDelegate-only URI ownership and isolated
+  window tests.
+- The deterministic source defect is closed. WindowServer key/frontmost and
+  real LaunchServices delivery remain required live Tester gates.
+
+### [WP22-D6-QA-001] Blocked safely
+- Fresh focused WP18 arm64 XCTest remained green: 11/11 passed.
+- Live preflight found no Torrentino GUI process but found the Human-owned
+  `TorrentinoEngineAgent` PID 907. Tester did not terminate it, launch a second
+  app/agent, set launchctl environment, inspect Application Support or touch data.
+- D6 source and deterministic tests are Reviewer-approved; key/frontmost and
+  real cold/warm delivery remain the only external runtime blocker.
+- Main advances to independent O1 branding/package gates without marking D6 done.
+
+### [WP22-O1-IMPLEMENTATION-001] Runtime interruption
+- Initial branding Coder read the manifests but was interrupted by Main's IRC
+  status request before pixel/build inspection and made no source changes.
+- This is not a product attempt or model/provider failure. Fresh primary Coder
+  continues O1 implementation attempt 1.
+
+### [WP22-O1-IMPLEMENTATION-001] Main verification
+- Source AppIcon/AppLogo are byte-identical 1024×1024 RGBA PNGs with 431432
+  transparent, 113667 partial-alpha and 503477 opaque pixels; all corners alpha 0.
+- Isolated Debug build succeeded. Main independently inspected `Assets.car`:
+  exactly AppIcon and AppLogo, both ARGB and `Opaque:false`; built Info.plist
+  points to AppIcon. Extracted ICNS representations preserve transparent corners
+  and partial alpha.
+- No source/test changes. Live LaunchServices smoke is not claimed.
+
+### [WP22-O1-REVIEW-001] Closed
+- Reviewer independently confirmed source transparency, intentional identical
+  artwork, single intended renditions, actool-injected icon keys, ARGB
+  `Opaque:false` Assets.car renditions and alpha-preserving ICNS entries.
+- Compiled AppLogo was loaded from the built bundle without launching the app:
+  `isTemplate == false` and the same alpha census as source.
+- Verdict: `approved`. The built-app `open magnet:` smoke stays blocked with D6.
+
+### [WP22-O1-QA-001] Closed
+- Fresh focused arm64 run: 12/12 passed, 0 failed/skipped
+  (`/tmp/wp22-o1-xctest-20260825-091650.xcresult`, verified by Main).
+- Tester independently proved compiled transparency: built plist icon keys,
+  unique ARGB `Opaque:false` renditions, alpha-preserving ICNS entries, and
+  bundle-loaded AppLogo `isTemplate == false` with alpha census identical to
+  source (`/tmp/wp22-o1-alpha-audit-20260825-091010.json`).
+- Added one deterministic guard: `testCompiledAppLogoRetainsSourceAlphaAndNonTemplateRendering`.
+- Verdict: `qa_green`. O1 non-live gates closed; live smoke remains D6-blocked.
+
+### [WP22-J1-001] Final gate dispatched
+- Main verified every O1 QA artifact and routed the whole WP-22 card to the
+  final Reviewer Judgment gate.
+- Known external limitation carried into J1: D6 built-app `open magnet:` smoke
+  stays blocked by the Human-owned engine process; no live claim may pass J1.
+
+### [WP22-J1-001] Changes requested — AppLogo template intent
+- Live `AppLogo.imageset/Contents.json` lacks the O1-required
+  `properties.template-rendering-intent: original`; the mostly-monochrome mark
+  can flatten to a template silhouette in the status item.
+- The compiled isTemplate/alpha test does not read the source JSON, so the drift
+  escaped O1 QA.
+- Required: add the imageset key and extend the O1 test to assert it, then
+  re-run J1.
+
+### [WP22-J1-001] Provider interruption
+- `WP22J1BrandingFixCoder` exhausted its retry budget on
+  `rate_limit_exceeded` before any edit; Main verified both target files are
+  unchanged. Not a product attempt. Fresh primary Coder retries the same fix.
+
+### [WP22-J1-001] Backup retry
+- Second primary-Coder dispatch also exhausted retries on
+  `rate_limit_exceeded` with zero edits; both target files verified unchanged.
+- Human authorized the Coder backup model. `WP22J1BrandingFixCoderB1`
+  continues the same minimal fix with `human_backup_authorization: true`.
+
+### [WP22-J1-001] Coder candidate (backup)
+- `AppLogo.imageset/Contents.json` now declares
+  `properties.template-rendering-intent = "original"`.
+- `testCompiledAppLogoRetainsSourceAlphaAndNonTemplateRendering` now decodes the
+  imageset JSON and asserts that exact key before the compiled checks.
+- Main verified `/tmp/wp22_branding_fix.xcresult`: 1/1 passed, arm64.
+
+### [WP22-J1-001] Closed — WP-22 approved
+- Reviewer R2 verified the imageset key, the JSON guard (fails on removal or
+  change, not text matching), isolated mtimes, and the fresh 1/1 arm64 result.
+- Full J1 re-confirmed: sole AppDelegate URI ownership, case-insensitive
+  routing, one pending token, D8 lifecycle ownership, single window lane,
+  packaged alpha-preserving branding, non-template status mark.
+- Verdict: `approved`. WP-22 source work is complete. Reopen condition: run the
+  built-app cold/warm `open magnet:` smoke (D6) once the Human engine is
+  safely unavailable; J1 does not claim D6 runtime behavior as proven.
+
+### [DEMO-MODE-REMOVAL-001] Closed
+- Human directive: remove the demo mode completely. The `FixtureLibrary`
+  demo-row generator ("Demo Archive %03d …") left the app target entirely.
+- Clean cutover: `FixtureLibrary.swift` now holds only production shared types
+  (projection/filter/row/drop-routing/pane/inspection/split-view); the
+  deterministic generator moved verbatim into the app test target
+  (`TorrentinoAppTests.swift`) for projection/performance tests; ViewModel
+  ownership comment updated.
+- `test_wp08_fixture_perf.sh` rewritten: generator contract now asserted in the
+  TEST target, and the app target must contain zero `FixtureLibrary`,
+  `Demo Archive`, `usingFixture`, `fixture.note` occurrences.
+- Main verified: focused arm64 run 5/5 passed
+  (`/tmp/wp22-demo-cutover.xcresult`, incl. both 100/500 `measure` blocks and
+  `testTransportUnavailableStateNeverSynthesizesRows`); QA script `RESULT: PASS`;
+  `grep` proves zero demo references in `Native/TorrentinoApp`.
+- Dead files deleted on Human authorization: `TorrentDropRouting.swift` and
+  `TorrentListProjection.swift` (pbxproj-orphan duplicates of types compiled
+  from `FixtureLibrary.swift`); full app-target sweep found no other orphans.
+
+### [TEST-BUILD-001] Human handoff — 2026-08-25
+- Dead files deleted on Human authorization: `TorrentDropRouting.swift` and
+  `TorrentListProjection.swift` (pbxproj-orphan duplicates of types compiled
+  from `FixtureLibrary.swift`); full app-target sweep found no other orphans.
+- Release build (Developer ID, team 438UQRF7JV, `BUILD SUCCEEDED`) copied to
+  `build/Torrentino-test.app`; `codesign --verify --deep --strict` OK.
+- Main verified the artifact: magnet scheme + `CFBundleIconName=AppIcon` in
+  Info.plist; Assets.car AppIcon/AppLogo `Opaque:false`; zero `Demo Archive`
+  strings in the app binary; bundled agent exposes the D7/D8 preflight
+  commands (`addSourceInspection`/`pollAddOperation`).
+- This build doubles as the owed WP22.D6 live smoke when the Human runs the
+  cold/warm magnet checklist; first GUI launch rebinds the LaunchAgent to this
+  bundle by design.
+
+### [TEST-BUILD-001] Main cold smoke — 2026-08-25
+- Human authorized launch. Cold `open <built-app> "magnet:?xt=urn:btih:0123…67"`:
+  app PID 83689, `lsappinfo front` = `build/Torrentino-test.app` — cold delivery
+  made the new build the front app.
+- CGWindowList: exactly two layer-0 onscreen windows for the PID (main
+  1122×713 + Add sheet 560×317) — no stacked main windows.
+- LaunchAgent rebound by design: old Human agent PID 907 replaced by PID 83898
+  running from `build/Torrentino-test.app/Contents/Library/LaunchAgents/`.
+- No commit performed; the disposable magnet stays in metadata preflight for
+  the Human to cancel. App left running for the Human's visual checklist.
+
+### [WP22-D6-PEER-001] Release peer validation path mismatch
+- Human screenshot: cold Add Torrent sheet opens correctly, but real magnet
+  shows `The torrent could not be inspected` with Add disabled.
+- Main diagnosis from the same Release artifact:
+  `Torrentino --cli status/health` fails peer validation because the client
+  searches `Contents/Library/LaunchAgents/com.torrentino.app.engine-agent`.
+  The frozen plist/lifecycle contract and actual bundle ship
+  `Contents/Library/LaunchAgents/TorrentinoEngineAgent`.
+- Root: `PeerValidation.embeddedAgentURL` conflates the code-signing identifier
+  with the executable filename. Old agent PID 907 was replaced by new PID 83898
+  correctly; this is not SMAppService or metadata availability.
+- J1 reopened. Required: explicit executable-name contract, packaged-layout
+  regression test, Release rebuild, CLI health and cold/warm live smoke.
+
+### [WP22-D6-PEER-001] Backup retry
+- Primary Coder exhausted retries on `rate_limit_exceeded`; Main verified zero
+  partial edits in both target files. Human-authorized Coder backup continues
+  the same hotfix with `human_backup_authorization: true`.
+
+### [WP22-D6-PEER-001] Coder candidate (backup)
+- PeerValidation now carries explicit `TorrentinoEngineAgent` executable name
+  separately from `com.torrentino.app.engine-agent` signing identity and builds
+  the embedded URL from it.
+- New packaged-layout test finds sibling Torrentino.app, requires the binary,
+  parses bundled LaunchAgent plist with PropertyListSerialization, and proves
+  BundleProgram resolves to the same URL.
+- Main verified `/tmp/peer_validation.xcresult`: 7/7 focused arm64 tests passed.
+
+### [WP22-D6-PEER-001-REVIEW-001] Changes requested — identity scope
+- Path/signing split and packaged-layout regression are correct.
+- Coder unnecessarily expanded the frozen five-identity struct and added an
+  unused computed forwarding property. Required clean cutover: restore five
+  fields; one standalone `static let agentExecutableName`; test uses that.
+
+### [WP22-D6-PEER-001-REVIEW-001] Coder B2 candidate
+- Frozen Identity restored to five fields; one standalone
+  `static let agentExecutableName = "TorrentinoEngineAgent"` drives path helper
+  and packaged-layout test. No `identity.agentExecutableName` remains.
+- Main verified `/tmp/test_result.xcresult`: 1/1 focused arm64 test passed.
+
+### [WP22-D6-XPC-002] New registered agent rejects signed clients
+- Path hotfix approved and Release rebuilt. Before service rebind, the hotfix
+  GUI successfully talked to old test agent PID 83898 (snapshot/removal commands
+  logged). After clean bootout/register, new agent PID 1464 starts ready, restores
+  4/4 records, but every GUI/CLI connection resumes then immediately invalidates
+  (Cocoa 4097/4099); no command reaches the agent.
+- `codesign --verify --deep --strict` passes. `codesign -v -R` independently
+  proves agent satisfies identifier/team frozen requirement and UI binary
+  satisfies its identifier/team requirement. Both carry hardened runtime.
+- Static agent path validation now passes; service status is enabled. Failure is
+  isolated to agent-side runtime client acceptance after fresh registration.
+- Security invariant: do not remove or weaken mutual peer validation. Architect
+  must identify the exact runtime behavior and minimal testable correction.
+
+### [WP22-D6-XPC-002] Architect diagnosis
+- 4097/4099 prove pre-command XPC invalidation but do not identify which native
+  direction rejects; macOS 26.5 defines specific requirement failure as 4102.
+- Static `codesign -R` cannot establish live SecCode identity. Required one-shot
+  Release observation: agent self live SecCode vs expected-agent requirement,
+  incoming connection PID live SecCode vs expected-UI requirement, exact public
+  identifier/team and OSStatus only.
+- Both existing native `setCodeSigningRequirement` gates remain unchanged and
+  fail closed. If both live checks pass but incoming native gate still drops,
+  Architect's preferred fix is listener-wide
+  `setConnectionCodeSigningRequirement` before activation, removing only the
+  redundant per-connection incoming gate.
+
+### [WP22-D6-XPC-002] Diagnostic compile retry
+- Release compile failed only in temporary diagnostic:
+  `SecCodeCopySigningInformation` expects `SecStaticCode`, not live `SecCode`.
+- Required mechanical fix: `SecCodeCopyStaticCode` first, record its OSStatus,
+  then read public signing info from the static object; native XPC gates remain
+  unchanged.
+
+### [WP22-D6-XPC-002] SecCode matrix root proven
+- Fresh diagnostic Release: live agent self exact-requirement validity=0,
+  identifier `com.torrentino.app.engine-agent`; static conversion/signing-info
+  also succeeds. Across all GUI/CLI retries there are zero incoming-ui records:
+  ListenerDelegate is never entered.
+- Root localized to client outgoing per-connection native requirement falsely
+  rejecting this freshly registered named SMAppService LaunchAgent generation.
+- Architect fix: keep package static preflight and agent inbound exact UI gate;
+  outgoing candidate sends only bounded hello, then UI requires hello PID ==
+  `connection.processIdentifier`, dynamically validates that live SecCode
+  against cached exact agent requirement, rechecks unchanged PID, and only then
+  publishes connection or sends health/payload/mutating requests.
+- On any lookup/requirement/PID mismatch: invalidate candidate and fail closed.
+  Bootstrap version is discarded; public hello repeats after authentication.
+
+### [WP22-D6-XPC-002] Dynamic-agent-auth candidate
+- Client keeps static package preflight and agent keeps exact inbound UI native
+  gate. Client candidate now performs bootstrap hello, PID equality, exact live
+  SecCode validation and only then publishes connection.
+- Added single-flight authentication Task, dynamic wrong-process rejection and
+  PID consistency coverage; lifecycle contract updated.
+- Main verified `/tmp/peer_validation_tests.xcresult`: 13/13 focused arm64 tests
+  passed, 0 failed/skipped.
+
+### [WP22-D6-XPC-002-REVIEW-001] Changes requested
+- Both PID reads occur before dynamic SecCode validation; required re-read is
+  after exact validation and immediately before publication.
+- Bootstrap transport/protocol/cancellation errors are incorrectly remapped to
+  peerValidationFailed/agentDenied; they must remain ordinary bounded transport
+  failures. Only signing/PID outcomes map to peer validation.
+- PeerValidation/EngineClient headers still claim the removed outgoing native
+  requirement. Update to static package + exact dynamic live-PID invariant.
+
+### [WP22-D6-XPC-002-REVIEW-001] Coder B2 candidate
+- Bootstrap now checks hello PID, exact dynamic live requirement, then re-reads
+  unchanged processIdentifier immediately before handlers/publication.
+- Ordinary bootstrap transport/protocol/cancellation errors remain unchanged;
+  only explicit signing/PID failures map to peerValidationFailed.
+- Headers updated. Main inspected source and verified actual result bundle
+  `/tmp/test_peer_validation_wp22d6.xcresult`: 74/74 arm64 tests passed
+  (broader than Coder's reported 14 selectors), 0 failed/skipped.
+
+### [WP22-D6-XPC-002] Incoming gate root proven
+- Fresh dynamic-auth Release reaches ListenerDelegate. Incoming GUI PID 27736
+  live check: lookup=0 validity=0 identifier `com.torrentino.app`; agent self
+  exact validity=0. Immediately afterward the existing per-connection incoming
+  native gate invalidates XPC before hello reply.
+- Apple SDK contract: `NSXPCListener.setConnectionCodeSigningRequirement`
+  rejects mismatched peers before consulting delegate and is valid for named
+  Mach listeners. Move the unchanged exact UI expression there before listener
+  activation; remove only redundant per-connection requirement/cache/guard.
+- This preserves exact identifier+team mutual authentication and makes the
+  native listener gate earlier, not weaker.
+
+### [WP22-D6-XPC-002] Listener-wide gate false-reject
+- Fresh Release with exact listener-wide native requirement: agent ready/self
+  exact validity=0, but CLI and GUI both 4097 with zero delegate records. The
+  Foundation listener gate rejects before delegate despite the same live UI
+  PID previously passing exact Security.framework validation.
+- Architect confirmed fallback: no Foundation setter; at first delegate line,
+  while connection is suspended, require positive PID, exact cached UI
+  SecRequirement through SecCodeCopyGuestWithAttributes + default
+  SecCodeCheckValidity, then re-read unchanged PID. On any failure return false
+  before interfaces/proxies/lease/resume.
+- Put generic PID+SecRequirement evaluator in shared TorrentinoXPCSecurity so
+  client and agent use one Security.framework implementation. Trust remains
+  exact identifier+team; no UID/team-only/static-only fallback.
+
+### [WP22-D6-SERVICE-003] Startup rebind interrupts healthy agent
+- After full `SMAppService.unregister` (status notRegistered), GUI fresh-register
+  starts agent PID 35892; exact incoming/outgoing dynamic checks pass and
+  fetchSnapshot commands succeed immediately.
+- Existing `register()` unconditionally unregisters whenever status is enabled.
+  Every ordinary GUI launch therefore SIGTERMs the healthy agent before transfer
+  startup; observed service state SIGTERMed and repeated 4097 until re-registration
+  completes. This speculative stale-path self-heal creates the real outage.
+- Required: normal startup is idempotent when enabled; explicit Settings/CLI
+  Register may force rebind. First registration remains unchanged. Update logs
+  and add pure policy coverage.
+
+### [WP22-D6-XPC-002 + SERVICE-003] Final lifecycle candidate
+- With BTM status notRegistered, GUI fresh-register starts agent PID 35892;
+  agent exact UI dynamic check and client exact agent dynamic check pass,
+  connection publishes, snapshot commands succeed immediately.
+- Startup registration is now no-op when enabled; explicit Settings/CLI Register
+  force-rebinds. This prevents normal second launch from SIGTERMing a healthy
+  agent while retaining moved-bundle self-heal on user intent.
+- Shared TorrentinoXPCSecurity owns the exact PID+SecRequirement evaluator used
+  on both sides; no Foundation code-signing setter or weaker fallback remains.
+- Main verified `/tmp/wp22-d6-auth-registration.xcresult`: 82/82 arm64 app tests
+  passed, 0 failed/skipped.
+
+### [WP22-D6-FINAL-REVIEW-001] Changes requested — docs/test fork
+- Executable mutual-auth and idempotent registration behavior approved.
+- Two comments still prescribe rejected Foundation/listener-wide signing gates;
+  rewrite to exact Security.framework suspended-connection flow.
+- Registration tests call a local fork because ServiceRegistration.swift is not
+  in TorrentinoAppTests Sources. Add existing production fileRef to test target,
+  delete fork, keep five tests against production policy.
+
+### [WP22-D6-FINAL-REVIEW-001] Coder B1 candidate
+- Shared/agent comments now describe exact Security.framework validation on
+  suspended connections; no rejected Foundation setter is prescribed.
+- Existing production ServiceRegistration.swift fileRef added to AppTests Sources
+  (unique PBXBuildFile); test-local policy/types deleted. Five tests call real
+  production registrationAction.
+- Main verified `/tmp/wp22-d6-registration-policy.xcresult`: 5/5 arm64 passed.
+
+### [WP22-D6-CLI-004] Headless CLI blocks Foundation XPC
+- GUI fresh registration/manual mutual auth succeeds and fetchSnapshot runs.
+  Direct signed `Torrentino --cli` still 4097 with no agent delegate attempt.
+- CLIDispatcher starts detached async work then blocks the main thread in
+  `App.init` on DispatchSemaphore for up to 30 seconds. On macOS 26.6.2 the
+  Foundation XPC Mach handshake needs the process main run loop serviced.
+- Required minimal fix: retain detached task, 30-second timeout and exit codes,
+  but pump RunLoop.main/current in bounded slices while waiting. No command/XPC
+  semantics change.
+
+### [WP22-D6-CLI-004] Run-loop hypothesis rejected
+- Release with bounded main-run-loop pumping: explicit register succeeds, but
+  CLI status/hello/health/snapshot still 4097 and agent delegate records zero
+  incoming CLI attempts. GUI from the same bundle authenticates and runs
+  fetchSnapshot.
+- Need one exact live self check inside direct CLI process versus frozen UI
+  requirement before further routing changes. Diagnostic is stderr-only,
+  identifier/team-free except result category, and will be removed.
+
+### [WP22-D6-CLI-004] Direct CLI identity valid
+- Diagnostic Release: direct CLI self PID exact UI dynamic requirement result
+  is `valid`; Aqua launchctl domain produces the same 4097 and zero agent
+  delegate attempts. Identity and bootstrap namespace are excluded.
+- SwiftUI `App.init` runs before NSApplicationMain; headless path exits before
+  NSApplication exists. GUI initializes NSApplication and connects. Next exact
+  test: initialize `NSApplication.shared` only after `--cli` flag detection,
+  before detached XPC task; keep bounded run-loop pump.
+
+### [WP22-D6-CLI-004] AppKit bootstrap compile retry
+- Release compile: `NSApplication.shared` is MainActor-isolated; CLI entry
+  function lacked annotation. Required mechanical fix: mark
+  `runIfRequestedAndExit()` `@MainActor` (call site is SwiftUI App init/main
+  actor); no other behavior change.
+
+### [WP22-D6-CLI-004] NSApplication.shared insufficient
+- Release direct CLI self remains exact-valid but no agent delegate after
+  NSApplication.shared + main-run-loop pumping. The remaining GUI delta is
+  NSApplicationMain finish-launch.
+- Final minimal bootstrap test: call `NSApplication.shared.finishLaunching()`
+  in `--cli` mode before XPC. If it fails, direct in-app-binary CLI needs
+  separate helper architecture and must not delay GUI release smoke.
+
+### [WP22-D6-CLI-004] Direct CLI architecture deferred
+- Exact-valid direct CLI still never reaches agent delegate after Aqua
+  `launchctl asuser`, main-run-loop pumping, `NSApplication.shared` and
+  `finishLaunching`; GUI from identical signed binary succeeds.
+- Stop rule reached: further AppKit bootstrapping repeats the same failed
+  approach. Direct `Torrentino --cli` needs a dedicated helper/LaunchServices
+  QA architecture, not more code inside SwiftUI App.init.
+- Remove all CLI identity/AppKit/run-loop probes and agent SecCode diagnostics.
+  Preserve proven GUI mutual-auth + idempotent registration. Keep CLI-004 open
+  and do not claim lifecycle_test CLI rows for release.
+
+### [WP22-D6-FINAL-LIVE-001] Main smoke candidate
+- Clean notRegistered first launch from final Release: app PID 60760, agent PID
+  60771, main+Add sheet (2 windows), inspectAddSource and pollAddOperation run
+  successfully for Human magnet D79B…AB5C; same warm delivery keeps same app,
+  agent and two-window surface.
+- Second GUI launch after app termination preserves agent PID 60771 and resumes
+  fetchSnapshot commands; normal enabled startup no longer unregisters agent.
+- Final cleanup removes every xpc-security/cli-security diagnostic and failed
+  AppKit/run-loop experiment. Build/signature green.
+- Direct in-app-binary CLI remains open WP22-D6-CLI-004 and is not claimed.
+
+### [WP22-D6-XPC-003] One client per agent generation
+- Human screenshot (empty Add sheet + inspection error on relaunch) plus
+  Main/oslog evidence: each fresh agent accepts exactly its first client; all
+  later peers are `rejected by the listener (xpc_connection_cancel())` with
+  zero delegate invocations (every rejection path logs — none appear).
+- Client-death `interruption/invalidation` handlers have never fired in the
+  entire log history. After the first client dies the agent becomes a husk:
+  only main thread parked in dispatchMain, pump ticks stop, SIGTERM swallowed.
+- launchd did not touch the agent; GUI deaths at 14:14:19/14:47 correlate with
+  delivery death. Tester primary hit provider quota before verdict; findings
+  preserved here.
+
+### [WP22-D6-XPC-003] Human reconfirmation and interrupted-worker recovery
+- Human screenshot reconfirms the live symptom: the magnet URI reaches the Add
+  Torrent sheet, but inspection fails with `The torrent could not be inspected`
+  and Add remains disabled.
+- Canonical runtime named `WP22D6DispatchProbeCoderB1`, but no worker or output
+  artifact survives. Its unreviewed temporary `xpc-debug` heartbeat,
+  delegate/lease and handler probes remain in the working tree.
+- Route a fresh primary Coder on the same `WP22.D6` item. It must recover the
+  evidence path, identify the one-client-per-generation root cause, implement
+  the smallest production fix, remove every temporary probe, preserve exact
+  mutual peer validation, and prove cold/warm multi-client magnet inspection.
+
+### [WP22-D6-XPC-003] Primary Coder R1 runtime cancellation
+- R1 stalled after reading AgentRuntime and AgentMain and was cancelled; Main
+  verified it left no AgentMain product diff.
+- Its only recoverable finding provisionally confirms a Release-lifetime risk:
+  `AgentMain.main` keeps `AgentRuntime` only in a local whose last use precedes
+  non-returning `dispatchMain()`, while AgentRuntime uniquely owns the listener
+  and strong delegate reference. R2 must prove or reject this against the
+  recorded one-client evidence before implementing an explicit lifetime root.
+
+### [WP22-D6-XPC-003] Coder R4 recovery, R5 audit, fixture triage
+- Reconciled runtime-dead R4: its AgentMain.swift lifetime root
+  (`withExtendedLifetime(runtime)` around beginServing + dispatchMain) is in
+  the tree; Main-verified no xpc-debug probe leftovers and XPCSecurity.swift
+  untouched.
+- Coder R5 audit clean: AgentRuntime retains listener + strong delegate +
+  signal sources; ListenerDelegate still validates every peer via
+  TorrentinoXPCSecurity.validateDynamicPeer before lease/interfaces/proxy.
+  Signed Release bundle built:
+  `Native/.build/WP22D6XPC003CoderR5Release/Build/Products/Release/Torrentino.app`
+  (codesign --verify --strict exit 0). Live cold/warm smoke correctly NOT run
+  (Human engine session live; harness would mutate it).
+- First focused runs: TorrentinoAppTests 108/109 (known WP18
+  testDeliveredMagnetRoutePresentsSinglePendingToken xctest crash);
+  TorrentinoEngineAgentTests 223/260 — 37 deterministic TransferSmokeTests
+  failures "operation is not ready to commit (phase: retrievingMetadata)".
+  Main independently read both xcresult summaries.
+- Triage verdict: class (a) stale fixtures vs the authorized D7/D9 exact
+  magnet identity check — stub metainfo hashes never equaled placeholder
+  magnet xt hashes. R5 added test-only compatibleStubMagnetURI (matching
+  hash; marker hashes preserved for failure injection) and converted the
+  hanging promotion gate to a bounded 5s probe. Main killed one 49-minute
+  hung rerun (PIDs 7781/7827); final serial subset run: 25/37 passed,
+  12 failed, no hang, 16.94s.
+- Residual 12: six pre-D9 expectation cases (pause/resume, promotion
+  persistence/backoff, restore self-heal, duplicate-commit idempotency) and
+  six WP09 condition-path cases needing classification. No production source
+  changed by R5; only TransferSmokeTests.swift touched.
+
+### [WP22-D6-XPC-003] Coder R6 fixture closure — EngineAgentTests gate green
+- Coder R6 edited ONLY Native/Tests/TorrentinoEngineAgentTests/TransferSmokeTests.swift:
+  bounded `pollAddOperationUntilReady` helper; six pre-D9 expectation cases
+  updated to the authorized D7/D8/D9 contract; six WP09 cases converted from
+  explicit magnet-inspection shortcuts to torrent-file durable admission so
+  the real resource/pressure/offline/crash-loop gates execute. No invariant
+  weakened; no product source changed; zero `while true`.
+- Required full serial gate after edits:
+  `xcodebuild … -parallel-testing-enabled NO -only-testing:TorrentinoEngineAgentTests test`
+  → **TEST SUCCEEDED**, target/all **260/0** (TransferSmoke 142/0,
+  TorrentCreator 23/0, Persistence 16/0, WP13 lanes 34/4/3/4/3,
+  WPSafeFileOperations 30/0). Selected residual-12 run: 12/12.
+- Classification table (all 12): fixture-stale/fixed. Genuine production
+  regressions: none. Proposed production fixes: none.
+- Main independent verification: scoped diff prints exactly one test file;
+  XPCSecurity.swift diff empty; bounded helper present at :3702; spot rerun
+  of previously red testCommitAddIdempotentReplay +
+  testWP09OfflinePreservesDesiredStateAndRecoversWithoutSpin on R6
+  DerivedData → TEST SUCCEEDED in 5s.
+- Still owed for D6/O1 live portion: built-app cold/warm multi-client
+  `open magnet:` smoke on a fresh Release install once the Human engine is
+  safely unavailable. AppTests remains 108/109 with the known pre-existing
+  WP18 SIGSEGV (tracked separately).
+
+### [WP22.J1] Relaunch review APPROVED — WP22D6J1RelaunchReviewerR3
+- Lifetime root PASS: AgentMain.swift:39-44 withExtendedLifetime is the
+  stdlib/_fixLifetime barrier; closure capture alone would NOT be reliable
+  (last-use release can precede dispatchMain). AgentRuntime retains listener
+  (:34), strong listenerDelegate (:35), signalSources (:36).
+- Mutual validation PASS: shouldAcceptNewConnection fails closed on pid<=0,
+  requirement compile, validateDynamicPeer (:564) and PID re-read mismatch
+  BEFORE lease/interfaces/proxy/resume. TorrentinoXPCSecurity lives in
+  TorrentinoEngineXPCProtocol.swift:108-132 (SecCodeCopyGuestWithAttributes +
+  SecCodeCheckValidity); there is NO TorrentinoIPC/XPCSecurity.swift — the
+  STATE target_files entry is a stale plan reference.
+- Probe hygiene PASS: no xpc-debug/heartbeat/lease/CLI-AppKit leftovers.
+- Fixture honesty PASS: compatibleStubMagnetURI rewrites xt to the stub
+  hash so identity-gated promotion succeeds while mismatch tests keep
+  foreign identities; pollAddOperationUntilReady bounded (8 polls + XCTFail);
+  D7 metadataOnly/files-nil/zero-durable asserted; D9 typed early-commit
+  failure asserted; hunks rewrite rather than strip assertions.
+- Verdict: APPROVED for source-level close; live cold/warm magnet smoke
+  deferred (Human engine session live) and remains owed under WP22.D6/O1.
+  Info residuals: stale setCodeSigningRequirement wording in
+  TorrentinoEngineBridge/scripts/qa/SECURITY_FINDINGS.md:46;
+  testCommitAddIdempotentReplay/testConcurrentMixedCommandsAllResolve use a
+  single immediate-resolve poll (acceptable).
+
+### [WP22-D6-XPC-003] Live proof + release-notarization prep
+- Human live-tested the fixed build deployed at
+  `build/Torrentino-test.app` (fresh Release, agent relaunched under the new
+  binary md5 d248d921…, cold app start PID 17505, agent PID 17467):
+  «все работает» — magnets inspect/file-tree/Add across clients. Old bundle
+  kept aside as `build/Torrentino-test.app.old-20260825-*`.
+- Release prep per shipping-macos-apps skill: existing Release export is
+  already Developer ID Application signed (Stichting Kadamba Foundation,
+  438UQRF7JV) with hardened runtime (flags 0x10000); codesign
+  --deep --strict PASS; rpaths clean (/usr/lib/swift +
+  @executable_path/../Frameworks), zero Xcode.app dylib coupling; version
+  1.0.0 (1).
+- Packaged `build/release/Torrentino-1.0.0.dmg` (UDZO, app + Applications
+  symlink). Mounted-volume re-validation: signature PASS.
+  SHA256 = 73bb36b3e1e242e729e78cfe69cf472b1bb61b92d609e71ae7ce9277bd9f941a.
+- BLOCKED on external input: no notarytool credentials in keychain and no
+  App Store Connect API key found. Submission/staple/validation commands are
+  prepared and await Human-supplied credentials.
+
+### [WP16-D1-D4-REVIEW-001] Approved — exact notarized artifact chain
+- Source commit `5df22a5ddbc52e181fe0f47f2278ad8d4a8afa5c` matches
+  `origin/native-macos`, archive/export metadata and both primary UUIDs.
+- Seven nested Mach-O binaries independently verify with Developer ID team
+  `438UQRF7JV`, hardened runtime and secure timestamps; no local/Xcode/Homebrew
+  dependency or forbidden entitlement was found.
+- App submission `39fd87de-f48b-44f3-b680-049046b4eda4` and DMG submission
+  `2203b79f-7fd6-4938-818a-5210c1227fb4` are Apple `Accepted`; app and DMG
+  stapler validation succeeds and executable hash/UUID bijection is unchanged.
+- Final DMG SHA-256 is
+  `1de21781dd2e6dda7209fd79dd59c8c9fddc4a2c5bc7782dfc9d9c33a48706a3`;
+  sidecar, manifest and independent hash agree.
+- Verdict: D1-D4 `approved`. Final WP16.J1 is not approved; D5-D8 remain open.
+
+### [WP16-SECURITY-001] Scoped audit complete — no release-blocking finding
+- Exact delta `662a6e6..5df22a5` and WP16 artifacts were audited across URI
+  ingestion, XPC mutual authentication, SMAppService lifecycle, filesystem
+  validation, Sparkle trust, signatures, entitlements and secret hygiene.
+- `SEC-001` Low: the orphan-handle pump can race metadata-only operation
+  registration and transiently leave inspection retrieving until bounded TTL.
+- `SEC-002` Low: a persistence failure after magnet guard release can leave an
+  unrecorded torrent active until bounded TTL; not remotely inducible.
+- `SEC-003` Info: magnet preview necessarily starts bounded tracker/DHT egress
+  before commit. `SEC-004` Info: scalar hello decodes before live SecCode
+  validation, but PID equality and exact requirement validation still fail closed.
+- Highest severity: Low. No Critical/High/Medium release blocker; no credential,
+  private-key, entitlement or artifact-identity anomaly.

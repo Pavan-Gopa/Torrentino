@@ -5,20 +5,13 @@ onboarding:
   model_pairs_confirmed: true
   completed_at: 2026-08-10T13:13:32Z
 
-current_step: WP-21
-current_work_item_id: null
-current_work_item: null
+current_step: WP-27
+current_work_item_id: WP-27.J2
+current_work_item: "Closed: Human verified the installed menu"
 step_description: >-
-  WP-21 Remove and Delete Files CLOSED: final reviewer approved after
-  confirmation lifecycle blocker fix; independent Main suite 64/64.
-  Normal Remove keeps files; destructive action requires confirmation and
-  uses durable prepareRemoval(deleteFiles:true) → commitRemoval. WP19.H1
-  remains partially complete and waits for WP-16 signed release/appcast.
-target_files:
-- Native/TorrentinoApp/Features/TorrentListView.swift
-- Native/TorrentinoApp/Features/TorrentListViewModel.swift
-- Native/TorrentinoApp/Resources/Localizable.xcstrings
-- Native/Tests/TorrentinoAppTests/WP21RemovalTests.swift
+  WP-27 is closed. Human verified the installed 1.0.3 menu. WP-14 and WP-15
+  stay deferred. Do not start them. Do not replace /Applications or touch Human downloads.
+target_files: []
 completed_steps:
 - WP-00
 - WP-01
@@ -38,14 +31,20 @@ completed_steps:
 - WP-19
 - WP-20
 - WP-21
+- WP-22
+- WP-16
+- WP-23
+- WP-24
+- WP-26
+- WP-17
+- WP-25
+- WP-27
+
 implementation:
-  status: done
-  attempts: 0
-  note: >-
-    WP-14 in-reach scope complete: harness 2.1.1 compat, measurement
-    infrastructure, overflow-marker fix, fail-closed order-proof log
-    isolation — all review-approved. Live-campaign scope deferred to Human
-    decision (sterile identity / Instruments session).
+  status: complete
+  attempts: 3
+  candidate: WP27MenuCoder003
+  verification: published_1.0.3
 retry_guard:
   max_attempts_without_progress: 3
   repeated_failure_count: 0
@@ -54,65 +53,46 @@ retry_guard:
 omp:
   active_agent: null
   active_role: null
-  last_result_artifact: agent://WP14LogIsoReviewer001
-  dispatched_at: 2026-08-22T11:44:04Z
-  completed_at: 2026-08-22T11:52:00Z
+  last_result_artifact: null
+  model_failure:
+    status: none
+    authorized_by: null
+    role: null
+    primary_agent: null
+    failed_model: null
+    evidence: null
+    backup_agent: null
+    human_instruction: null
+    authorized_at: null
+  interruption:
+    status: none
+    role: null
+    agent: null
+    changed_files: []
+    evidence: null
+    recorded_at: null
 review:
   status: approved
   last_feedback_file: AI_Workflow_Kit/docs/AI/FEEDBACK.md
-  verdict: approved
-  note: >-
-    WP14LogIsoReviewer001: five gates pass (resolution semantics/order-proof/
-    regression sweep/test honesty/scope); zero blocking findings, three
-    info-level residuals recorded. Historical: PerfFix review approved zero
-    findings; campaign found the defects.
-  enabled: true
 qa:
-  status: green
-  last_report: Measurements/wp14/report.md
-  suite: WP14-PERF-CAMPAIGN-001
+  enabled: true
+  status: human_accepted
   bugs_open: 0
-  note: >-
-    Both campaign defects fixed and review-approved; final tree verified by
-    TWO consecutive full-suite runs 389/389/0 (reviewer sqlite-confirmed both
-    bundles); negative script 32/32; pre-fix failure bundle archived as
-    evidence. WP14-PERF-001/002 resolved. Live-scope SLO measurements are
-    documented Human-gated gaps, not failures.
 security:
-  next_run: none
-  note: >-
-    Engagement WP13-SECURITY-AUDIT-001 completed 2026-08-22: verdict
-    no_critical_high_relevant; all five findings remediated via
-    WP13-SEC-HARDEN-001 (three review rounds).
-next_actor: main
-
-track: RELEASE
-prior_track: RESEARCH
+  next_run: not_triggered_by_scoped_diff
+pipeline:
+next_actor: human
+human_gate_status: WP-27 closed by Human live check; WP-14 and WP-15 deferred
 working_roots:
 - .
 security_engineer: on_demand_only
 checkpoint:
   last_pre_tag: torrentino/pre-WP-13
-  last_post_tag: torrentino/WP-13-done
+  last_post_tag: torrentino/WP-27-done
   last_restore_tag: torrentino/wp13-engine-003-accepted
-  last_commit: 0d552f8
+  last_commit: fd107cdb4737edf1080612905fda2b28fe0236a2
 plan_files:
-- TORRENTINO_NATIVE_MACOS_IMPLEMENTATION_PLAN.md
-- AI_Workflow_Kit/docs/TORRENTINO_STEPS.md
-- AI_Workflow_Kit/docs/STEPS.md
-- PIPELINE.md
-- AI_Workflow_Kit/docs/DECISIONS.md
-- AI_Workflow_Kit/docs/PROJECT_CONTEXT.md
-reviewer_brief: |
-  Review [WP13-DIAGNOSTIC-EXPORT-FIX-001]: exportDiagnostics wire-up + orphaned
-  WP13 suite registration; verify scope, redaction correctness, concurrency,
-  and that new tests execute real behavior.
-coder_brief: |
-  Implement B-1 exportDiagnostics end-to-end per existing IPC contract and
-  B-2 pbxproj membership + fail-on-zero QA guard; full clean XCTest green
-  including both registered suites.
-tester_brief: |
-  After approval: prove script guard both directions, run focused new suites,
-  full XCTest regression, and inspect a real export bundle for privacy.
-architect_brief: |
-  Idle; the active narrow fix lane carries no material design uncertainty.
+  - TORRENTINO_NATIVE_MACOS_IMPLEMENTATION_PLAN.md
+reviewer_brief: ""
+coder_brief: ""
+tester_brief: ""
