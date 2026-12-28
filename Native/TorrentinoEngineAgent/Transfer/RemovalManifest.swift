@@ -450,9 +450,33 @@ enum FileSafetyValidator {
                 return String(cString: base)
             }
             if name == "." || name == ".." { continue }
+            if isBenignDirectoryMetadata(dirFD: fd, name: name) { continue }
             return .notEmpty(absolutePath)
         }
         return nil
+    }
+
+    /// Ambient macOS Finder / libtorrent metadata files that are safe to move
+    /// to Trash together with an otherwise-empty torrent directory. Verified on
+    /// the open directory descriptor with AT_SYMLINK_NOFOLLOW so symlinks,
+    /// subdirectories, or real user files are never ignored.
+    private static func isBenignDirectoryMetadata(dirFD: CInt, name: String) -> Bool {
+        let isNamedMetadata = name == ".DS_Store"
+            || name == ".localized"
+            || (name.hasPrefix(".") && name.hasSuffix(".parts"))
+            || name.hasPrefix("._")
+        guard isNamedMetadata else { return false }
+
+        var childStat = Darwin.stat()
+        let rc = name.withCString { Darwin.fstatat(dirFD, $0, &childStat, AT_SYMLINK_NOFOLLOW) }
+        guard rc == 0 else { return false }
+        guard (childStat.st_mode & S_IFMT) == S_IFREG else { return false }
+        if name.hasPrefix("._") {
+            // AppleDouble resource fork sidecars are tiny metadata files;
+            // guard against ever treating an unexpectedly large file as benign.
+            return childStat.st_size >= 0 && childStat.st_size <= 131_072
+        }
+        return true
     }
 
     /// Captures the filesystem identity of a regular file for the manifest

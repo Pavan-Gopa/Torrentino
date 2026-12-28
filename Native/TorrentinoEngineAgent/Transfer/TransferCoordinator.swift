@@ -59,6 +59,7 @@ public actor TransferCoordinator {
 
     private enum AdmissionOutcome: Sendable, Equatable {
         case admitted(engineID: String, activity: TorrentActivity)
+        case queued
         case deferred(TorrentHealth)
         case failed(fault: EngineFault, health: TorrentHealth)
     }
@@ -185,6 +186,7 @@ public actor TransferCoordinator {
     private static let pendingRemovalTokenLimit = 256
     private static let diagnosticsExportLogLineLimit = 2_000
     private static let pendingOperationTTL: TimeInterval = 300
+    private static let libtorrentSessionStateKey = "libtorrent_session_state"
 
     // MARK: - Init
 
@@ -225,7 +227,13 @@ public actor TransferCoordinator {
             upnpEnabled: defaults.upnpEnabled,
             natPmpEnabled: defaults.natPmpEnabled,
             encryptionEnabled: defaults.encryptionEnabled,
-            proxy: defaults.proxy
+            proxy: defaults.proxy,
+            maxActiveDownloads: defaults.maxActiveDownloads,
+            maxActiveSeeds: defaults.maxActiveSeeds,
+            maxConnections: defaults.maxConnections,
+            announceToAllTrackers: defaults.announceToAllTrackers,
+            sequentialDownloadByDefault: defaults.sequentialDownloadByDefault,
+            performanceProfile: defaults.performanceProfile
         )
     }
 
@@ -258,10 +266,39 @@ public actor TransferCoordinator {
         }
     }
 
-    /// Stops the status pump and cancels in-flight engine work.
+    /// Stops the status pump, persists fast-resume buffers and DHT routing
+    /// state within a bounded shutdown window, and cancels in-flight work.
     public func stop() async {
         pumpTask?.cancel()
         pumpTask = nil
+        await checkpointResumeAndSessionState(budgetSeconds: 2.0)
+    }
+
+    private func checkpointResumeAndSessionState(budgetSeconds: TimeInterval) async {
+        guard await engine.isStarted else { return }
+        let deadline = Date().addingTimeInterval(budgetSeconds)
+        if let stateData = try? await engine.saveSessionState(), !stateData.isEmpty {
+            try? await persistence.setSessionValue(key: Self.libtorrentSessionStateKey, data: stateData)
+        }
+        for (recordID, record) in records {
+            guard Date() < deadline else { break }
+            guard let engineID = record.engineID, record.metainfoData != nil else { continue }
+            await persistResumeData(for: recordID, engineID: engineID)
+        }
+    }
+
+    private func persistResumeData(for recordID: TorrentRecordID, engineID: String) async {
+        guard records[recordID]?.engineID == engineID else { return }
+        do {
+            let resumeData = try await engine.requestResumeData(torrentID: engineID)
+            guard !resumeData.isEmpty, records[recordID] != nil else { return }
+            _ = try await persistence.storeResumeData(
+                torrentID: recordID.rawValue.uuidString,
+                data: resumeData
+            )
+        } catch {
+            // Best-effort fast-resume checkpoint; full hash check remains the safe fallback.
+        }
     }
 
     private func currentPumpInterval(defaultInterval: UInt64) -> UInt64 {
@@ -648,8 +685,8 @@ public actor TransferCoordinator {
         if !changedRecords.isEmpty {
             for recordID in changedRecords {
                 bumpRecordRevision(recordID)
-                appendEngineChange(.updated(recordID))
             }
+            appendEngineChanges(changedRecords.map { .updated($0) })
             await publishDelta()
         }
 
@@ -781,14 +818,14 @@ public actor TransferCoordinator {
         case .fetchSnapshot:
             return .success(.snapshot(snapshot()))
         case .fetchFiles(let request):
-            return .success(.files(files(request: request)))
+            return .success(.files(await files(request: request)))
         case .fetchPeers(let request):
-            return .success(.peers(peers(request: request)))
+            return .success(.peers(await peers(request: request)))
         case .fetchTrackers(let request):
             guard records[request.recordID] != nil else {
                 return .failure(EngineFault.recordNotFound(recordID: request.recordID))
             }
-            return .success(.trackers(trackers(request: request)))
+            return .success(.trackers(await trackers(request: request)))
         case .fetchActivity(let request):
             return .success(.activity(activity(request: request)))
         case .fetchRemovalManifestPage(let request):
@@ -1020,6 +1057,12 @@ public actor TransferCoordinator {
             "upnpEnabled": settings.upnpEnabled,
             "natPmpEnabled": settings.natPmpEnabled,
             "encryptionEnabled": settings.encryptionEnabled,
+            "maxActiveDownloads": settings.maxActiveDownloads,
+            "maxActiveSeeds": settings.maxActiveSeeds,
+            "maxConnections": settings.maxConnections,
+            "announceToAllTrackers": settings.announceToAllTrackers,
+            "sequentialDownloadByDefault": settings.sequentialDownloadByDefault,
+            "performanceProfile": settings.performanceProfile.rawValue,
             "proxy": proxyExportObject(settings.proxy),
         ])
     }
@@ -1550,7 +1593,12 @@ public actor TransferCoordinator {
         applyAdmissionOutcome(admission, to: recordID, reason: .resume)
         bumpEngineRevision(change: .updated(recordID))
         switch admission {
-        case .admitted:
+        case .admitted(let engineID, _):
+            if desired == .paused {
+                await persistResumeData(for: recordID, engineID: engineID)
+            }
+            return .success(.ack)
+        case .queued:
             return .success(.ack)
         case .deferred(let health):
             return .failure(admissionFault(for: health, recordID: recordID))
@@ -1643,7 +1691,8 @@ public actor TransferCoordinator {
                     try await engine.pause(torrentID: engineID)
                     return .admitted(engineID: engineID, activity: .idle)
                 }
-                let result = try await engine.add(specification: makeSpecification(for: record, paused: true))
+                let spec = await makeSpecification(for: record, paused: true)
+                let result = try await engine.add(specification: spec)
                 guard records[recordID] != nil,
                       !activeCommitRemovals.contains(recordID) else {
                     try? await engine.remove(torrentID: result.torrentID)
@@ -1672,7 +1721,7 @@ public actor TransferCoordinator {
             return .deferred(.recoverableError(.resourceConstrained))
         }
         if !canAdmitEngineWork(desiredState: record.desiredState, totalBytes: record.totalBytes) {
-            return .deferred(.recoverableError(.resourceConstrained))
+            return .queued
         }
         guard await ensureEngineStarted() else {
             return .deferred(.recoverableError(.engineNotReady))
@@ -1710,7 +1759,8 @@ public actor TransferCoordinator {
                 }
                 return .admitted(engineID: engineID, activity: bootstrapActivity(for: current))
             }
-            let result = try await engine.add(specification: makeSpecification(for: record, paused: false))
+            let spec = await makeSpecification(for: record, paused: false)
+            let result = try await engine.add(specification: spec)
             guard let current = records[recordID],
                   !activeCommitRemovals.contains(recordID) else {
                 try? await engine.remove(torrentID: result.torrentID)
@@ -1744,6 +1794,8 @@ public actor TransferCoordinator {
                 level: "notice",
                 message: "admission succeeded reason=record:\(recordID) activity=\(activity.rawValue)"
             )
+        case .queued:
+            records[recordID] = record.with(activity: .queued, health: .healthy)
         case .deferred(let health):
             records[recordID] = record.with(activity: .idle, health: health)
             TorrentinoLog.record(
@@ -1768,7 +1820,7 @@ public actor TransferCoordinator {
         return .failed(fault: fault, health: Self.engineHealth(from: error, recordID: recordID))
     }
 
-    private func makeSpecification(for record: TransferRecord, paused: Bool) -> AddSpecificationDTO {
+    private func makeSpecification(for record: TransferRecord, paused: Bool) async -> AddSpecificationDTO {
         var privateTorrent = false
         var priorities: [UInt8]? = nil
         if let metainfoData = record.metainfoData {
@@ -1782,6 +1834,8 @@ public actor TransferCoordinator {
                 log.warning("admission metainfo warning record=\(record.id): \(TorrentinoLog.redactedDescription(error))")
             }
         }
+        let storedResume = try? await persistence.resumeData(torrentID: record.id.rawValue.uuidString)?.data
+        let sequential = record.limits.sequentialDownload ?? activeSettings.sequentialDownloadByDefault
         return TorrentAdder.makeSpecification(
             identity: record.contentIdentity,
             metainfoData: record.metainfoData,
@@ -1789,7 +1843,9 @@ public actor TransferCoordinator {
             savePath: record.saveLocation.path,
             paused: paused,
             privateTorrent: privateTorrent,
-            priorities: priorities
+            priorities: priorities,
+            resumeData: storedResume,
+            sequentialDownload: sequential
         )
     }
 
@@ -1941,7 +1997,7 @@ public actor TransferCoordinator {
 
     // MARK: - Paginated reads
 
-    private func files(request: FetchFilesRequest) -> Page<FileEntry> {
+    private func files(request: FetchFilesRequest) async -> Page<FileEntry> {
         guard let record = records[request.recordID] else {
             return Page(items: [], nextCursor: nil, totalCount: 0, revision: 0)
         }
@@ -1949,6 +2005,19 @@ public actor TransferCoordinator {
         guard let metainfoData = record.metainfoData,
               let metainfo = try? Preflight.validateTorrentData(metainfoData) else {
             return Page(items: [], nextCursor: nil, totalCount: 0, revision: revision)
+        }
+
+        let liveProgress: [Int64]
+        if let engineID = record.engineID, await engine.isStarted {
+            liveProgress = (try? await engine.fileProgress(torrentID: engineID)) ?? []
+        } else {
+            liveProgress = []
+        }
+        var progressByPath: [String: Int64] = [:]
+        if liveProgress.count == metainfo.files.count {
+            for (idx, file) in metainfo.files.enumerated() {
+                progressByPath[file.path] = max(0, min(file.sizeBytes, liveProgress[idx]))
+            }
         }
 
         let stack = request.cursor?.directoryStack ?? []
@@ -1961,6 +2030,7 @@ public actor TransferCoordinator {
             let sizeBytes: Int64
             let kind: FileKind
             let selection: FileSelectionPriority
+            let downloadedBytes: Int64?
         }
         var rows: [Row] = []
         if let prefix {
@@ -1975,7 +2045,8 @@ public actor TransferCoordinator {
                             name: directory,
                             sizeBytes: 0,
                             kind: .directory,
-                            selection: selection(for: prefix + directory + "/", record: record)
+                            selection: selection(for: prefix + directory + "/", record: record),
+                            downloadedBytes: nil
                         ))
                     }
                 } else {
@@ -1984,7 +2055,8 @@ public actor TransferCoordinator {
                         name: remainder,
                         sizeBytes: file.sizeBytes,
                         kind: .file,
-                        selection: selection(for: prefix + remainder, record: record)
+                        selection: selection(for: prefix + remainder, record: record),
+                        downloadedBytes: progressByPath[file.path]
                     ))
                 }
             }
@@ -1999,7 +2071,8 @@ public actor TransferCoordinator {
                             name: parts[0],
                             sizeBytes: 0,
                             kind: .directory,
-                            selection: selection(for: parts[0] + "/", record: record)
+                            selection: selection(for: parts[0] + "/", record: record),
+                            downloadedBytes: nil
                         ))
                     }
                 } else if let name = parts.first {
@@ -2008,10 +2081,18 @@ public actor TransferCoordinator {
                         name: name,
                         sizeBytes: file.sizeBytes,
                         kind: .file,
-                        selection: selection(for: name, record: record)
+                        selection: selection(for: name, record: record),
+                        downloadedBytes: progressByPath[file.path]
                     ))
                 }
             }
+        }
+
+        rows.sort { lhs, rhs in
+            if lhs.kind != rhs.kind {
+                return lhs.kind == .directory
+            }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
 
         let start = startIndex(from: request.cursor?.token)
@@ -2022,14 +2103,23 @@ public actor TransferCoordinator {
         let nextStart = start + slice.count
         let nextCursor: PageCursor? = nextStart < rows.count ? PageCursor(token: indexToken(nextStart)) : nil
         return Page(
-            items: slice.map { FileEntry(relativePath: $0.path, name: $0.name, sizeBytes: $0.sizeBytes, kind: $0.kind, selection: $0.selection) },
+            items: slice.map {
+                FileEntry(
+                    relativePath: $0.path,
+                    name: $0.name,
+                    sizeBytes: $0.sizeBytes,
+                    kind: $0.kind,
+                    selection: $0.selection,
+                    downloadedBytes: $0.downloadedBytes
+                )
+            },
             nextCursor: nextCursor,
             totalCount: rows.count,
             revision: revision
         )
     }
 
-    private func trackers(request: FetchTrackersRequest) -> Page<TrackerEntry> {
+    private func trackers(request: FetchTrackersRequest) async -> Page<TrackerEntry> {
         guard let record = records[request.recordID] else {
             return Page(items: [], nextCursor: nil, totalCount: 0, revision: 0)
         }
@@ -2041,21 +2131,39 @@ public actor TransferCoordinator {
                 (url: url, tierIndex: tierIndex, urlIndex: urlIndex)
             }
         }
+        let liveByKey: [String: TrackerEntry]
+        if let engineID = record.engineID, await engine.isStarted,
+           let live = try? await engine.torrentTrackers(torrentID: engineID) {
+            liveByKey = Dictionary(live.map { ("\($0.tierIndex)|\($0.url)", $0) }, uniquingKeysWith: { first, _ in first })
+        } else {
+            liveByKey = [:]
+        }
         guard start < rows.count else {
             return Page(items: [], nextCursor: nil, totalCount: rows.count, revision: revision)
         }
         let slice = rows[start..<min(start + pageSize, rows.count)]
         let nextStart = start + slice.count
         return Page(
-            items: slice.map {
-                TrackerEntry(
-                    url: $0.url,
-                    status: .updating,
+            items: slice.map { row in
+                if let live = liveByKey["\(row.tierIndex)|\(row.url)"] {
+                    return TrackerEntry(
+                        url: row.url,
+                        status: live.status,
+                        seeds: live.seeds,
+                        peers: live.peers,
+                        message: live.message,
+                        tierIndex: row.tierIndex,
+                        urlIndex: row.urlIndex
+                    )
+                }
+                return TrackerEntry(
+                    url: row.url,
+                    status: record.desiredState == .paused ? .disabled : .updating,
                     seeds: 0,
                     peers: 0,
                     message: nil,
-                    tierIndex: $0.tierIndex,
-                    urlIndex: $0.urlIndex
+                    tierIndex: row.tierIndex,
+                    urlIndex: row.urlIndex
                 )
             },
             nextCursor: nextStart < rows.count ? PageCursor(token: indexToken(nextStart)) : nil,
@@ -2064,9 +2172,30 @@ public actor TransferCoordinator {
         )
     }
 
-    private func peers(request: FetchPeersRequest) -> Page<PeerEntry> {
-        let revision = recordRevisions[request.recordID] ?? 0
-        return Page(items: [], nextCursor: nil, totalCount: 0, revision: revision)
+    private func peers(request: FetchPeersRequest) async -> Page<PeerEntry> {
+        guard let record = records[request.recordID] else {
+            return Page(items: [], nextCursor: nil, totalCount: 0, revision: 0)
+        }
+        let revision = recordRevisions[record.id] ?? 0
+        guard let engineID = record.engineID, await engine.isStarted else {
+            return Page(items: [], nextCursor: nil, totalCount: 0, revision: revision)
+        }
+        let allPeers = (try? await engine.torrentPeers(torrentID: engineID)) ?? []
+        let sorted = allPeers.sorted {
+            let lhsRate = $0.downloadBytesPerSec + $0.uploadBytesPerSec
+            let rhsRate = $1.downloadBytesPerSec + $1.uploadBytesPerSec
+            if lhsRate != rhsRate { return lhsRate > rhsRate }
+            return $0.progress > $1.progress
+        }
+        let pageSize = PageSize.bounded(request.pageSize)
+        let start = startIndex(from: request.cursor)
+        guard start < sorted.count else {
+            return Page(items: [], nextCursor: nil, totalCount: sorted.count, revision: revision)
+        }
+        let slice = Array(sorted[start..<min(start + pageSize, sorted.count)])
+        let nextStart = start + slice.count
+        let nextCursor: PageCursor? = nextStart < sorted.count ? PageCursor(token: indexToken(nextStart)) : nil
+        return Page(items: slice, nextCursor: nextCursor, totalCount: sorted.count, revision: revision)
     }
 
     private func activity(request: FetchActivityRequest) -> Page<ActivityEntry> {
@@ -2226,6 +2355,7 @@ public actor TransferCoordinator {
         // Restart & pump reconciliation: remove engine handles lacking durable records or pending operations
         let knownEngineIDs = Set(records.values.compactMap(\.engineID)).union(pendingOperations.values.compactMap(\.engineID))
         for status in statuses {
+            guard !status.engineID.isEmpty else { continue }
             if !knownEngineIDs.contains(status.engineID) {
                 log.notice("pump: removing orphan engine handle \(status.engineID)")
                 try? await engine.remove(torrentID: status.engineID)
@@ -2251,6 +2381,9 @@ public actor TransferCoordinator {
                         level: updated.health == .healthy ? "notice" : "warning",
                         message: "transfer transition record=\(recordID) activity=\(record.activity.rawValue)->\(updated.activity.rawValue) health=\(record.health)->\(updated.health)"
                     )
+                    if record.activity == .downloading && updated.activity == .seeding {
+                        await persistResumeData(for: recordID, engineID: engineID)
+                    }
                 }
             }
         }
@@ -2304,8 +2437,8 @@ public actor TransferCoordinator {
         guard !changed.isEmpty else { return }
         for recordID in changed {
             bumpRecordRevision(recordID)
-            appendEngineChange(.updated(recordID))
         }
+        appendEngineChanges(changed.map { .updated($0) })
         await publishDelta()
     }
 
@@ -2479,8 +2612,8 @@ public actor TransferCoordinator {
         guard !changed.isEmpty else { return }
         for recordID in changed {
             bumpRecordRevision(recordID)
-            appendEngineChange(.updated(recordID))
         }
+        appendEngineChanges(changed.map { .updated($0) })
         Task { await publishDelta() }
     }
 
@@ -2534,7 +2667,8 @@ public actor TransferCoordinator {
         guard now >= nextEngineStartAt else { return false }
         do {
             noteUnauthenticatedProxyWindowIfNeeded()
-            try await engine.start(configuration: activeSettings)
+            let savedSessionState = try? await persistence.sessionValue(key: Self.libtorrentSessionStateKey)?.data
+            try await engine.start(configuration: activeSettings, sessionState: savedSessionState)
             engineStartFailures = 0
             nextEngineStartAt = .distantPast
             return true
@@ -2582,13 +2716,20 @@ public actor TransferCoordinator {
             }
         }
 
+        let maxDownloads = resourceBudget.acceptsHeavyWork
+            ? max(1, activeSettings.maxActiveDownloads)
+            : max(1, min(resourceBudget.maxActiveDownloads, activeSettings.maxActiveDownloads))
+        let maxSeeds = resourceBudget.acceptsHeavyWork
+            ? max(1, activeSettings.maxActiveSeeds)
+            : max(1, min(resourceBudget.maxActiveSeeds, activeSettings.maxActiveSeeds))
+
         // A new magnet has no size yet, so it consumes a download slot. The
         // explicit parameter keeps the admission rule honest for re-adds.
         if totalBytes.map({ $0 > 0 }) == true {
-            return activeDownloads < resourceBudget.maxActiveDownloads
+            return activeDownloads < maxDownloads
         }
-        return activeDownloads < resourceBudget.maxActiveDownloads
-            && activeSeeds <= resourceBudget.maxActiveSeeds
+        return activeDownloads < maxDownloads
+            && activeSeeds <= maxSeeds
     }
 
     private func handleRestartEngineSafely() async -> EngineCommandResult {
@@ -2640,8 +2781,8 @@ public actor TransferCoordinator {
         if !changed.isEmpty {
             for recordID in changed {
                 bumpRecordRevision(recordID)
-                appendEngineChange(.updated(recordID))
             }
+            appendEngineChanges(changed.map { .updated($0) })
             await publishDelta()
         }
         await pumpOnce()
@@ -2672,13 +2813,21 @@ public actor TransferCoordinator {
         }
     }
 
-    /// Records a change without scheduling a second publish task. The status
-    /// pump batches several per-record engine updates into one authoritative
-    /// delta, otherwise a live status update could be silently invisible to UI
-    /// subscribers because engineRevision never advanced.
+    /// Records a single change under a new monotonic engineRevision.
     private func appendEngineChange(_ change: Change) {
+        appendEngineChanges([change])
+    }
+
+    /// Records a batch of changes from one pump/reconciliation pass under a
+    /// SINGLE engineRevision increment so published TorrentDelta revisions stay
+    /// strictly contiguous (previous + 1) even when multiple torrents update in
+    /// the same tick.
+    private func appendEngineChanges(_ changes: [Change]) {
+        guard !changes.isEmpty else { return }
         engineRevision += 1
-        changeLog.append((engineRevision, change))
+        for change in changes {
+            changeLog.append((engineRevision, change))
+        }
         if changeLog.count > changeLogLimit {
             changeLog.removeFirst(changeLog.count - changeLogLimit)
         }
@@ -2702,28 +2851,41 @@ public actor TransferCoordinator {
         let entries = changeLog.filter { $0.0 > from }
         guard !entries.isEmpty else { return }
 
-        var added: [TorrentSnapshot] = []
-        var updated: [TorrentSnapshot] = []
-        var removed: [TorrentRecordID] = []
-        for (_, change) in entries {
-            switch change {
-            case .added(let id):
-                if let record = records[id] {
-                    added.append(record.snapshot(revision: recordRevisions[id] ?? 0))
-                } else {
+        // Group by revision and emit one contiguous delta per revision step
+        // (from + 1 ... engineRevision) so subscribers never observe a gap.
+        var grouped: [UInt64: [Change]] = [:]
+        for (rev, change) in entries {
+            grouped[rev, default: []].append(change)
+        }
+        var events: [EngineEventV1] = []
+        for rev in (from + 1)...engineRevision {
+            guard let changes = grouped[rev], !changes.isEmpty else { continue }
+            var added: [TorrentSnapshot] = []
+            var updated: [TorrentSnapshot] = []
+            var removed: [TorrentRecordID] = []
+            for change in changes {
+                switch change {
+                case .added(let id):
+                    if let record = records[id] {
+                        added.append(record.snapshot(revision: recordRevisions[id] ?? 0))
+                    } else {
+                        removed.append(id)
+                    }
+                case .updated(let id):
+                    if let record = records[id] {
+                        updated.append(record.snapshot(revision: recordRevisions[id] ?? 0))
+                    }
+                case .removed(let id):
                     removed.append(id)
                 }
-            case .updated(let id):
-                if let record = records[id] {
-                    updated.append(record.snapshot(revision: recordRevisions[id] ?? 0))
-                }
-            case .removed(let id):
-                removed.append(id)
             }
+            let delta = TorrentDelta(added: added, updated: updated, removed: removed, engineRevision: rev)
+            events.append(.torrentDelta(TorrentDeltaEvent(delta: delta)))
         }
         publishedRevision = engineRevision
-        let delta = TorrentDelta(added: added, updated: updated, removed: removed, engineRevision: engineRevision)
-        await eventBus.publish([.torrentDelta(TorrentDeltaEvent(delta: delta))])
+        if !events.isEmpty {
+            await eventBus.publish(events)
+        }
     }
 
     private func publishInspectionInvalidated(recordID: TorrentRecordID, scope: InspectionScope) async {
@@ -3613,18 +3775,32 @@ extension TransferCoordinator {
         var manifestJSON = "{}"
         var sharedPathsJSON = "[]"
         if request.deleteFiles {
-            do {
-                let manifest = try RemovalManifestBuilder.build(
-                    record: record,
-                    otherPayloadFiles: Set(otherPayloadFiles),
-                    otherPayloadRoots: otherPayloadRoots
+            if record.metainfoData != nil {
+                do {
+                    let manifest = try RemovalManifestBuilder.build(
+                        record: record,
+                        otherPayloadFiles: Set(otherPayloadFiles),
+                        otherPayloadRoots: otherPayloadRoots
+                    )
+                    let encoder = JSONEncoder()
+                    manifestJSON = String(data: try encoder.encode(manifest), encoding: .utf8) ?? "{}"
+                    let shared = manifest.entries.filter(\.isShared).map(\.relativePath)
+                    sharedPathsJSON = String(data: try encoder.encode(shared), encoding: .utf8) ?? "[]"
+                } catch {
+                    return .failure(.invalidPayload(details: "removal manifest: \(error)"))
+                }
+            } else {
+                // Unresolved magnet has no metainfo and no materialized payload;
+                // build an empty manifest so deleteFiles removal succeeds cleanly.
+                let saveLocation = (record.saveLocation.path as NSString).expandingTildeInPath
+                let saveURL = URL(fileURLWithPath: saveLocation).standardizedFileURL.path
+                let emptyManifest = RemovalManifest(
+                    saveLocationPath: saveURL,
+                    payloadRootPath: saveURL,
+                    entries: []
                 )
                 let encoder = JSONEncoder()
-                manifestJSON = String(data: try encoder.encode(manifest), encoding: .utf8) ?? "{}"
-                let shared = manifest.entries.filter(\.isShared).map(\.relativePath)
-                sharedPathsJSON = String(data: try encoder.encode(shared), encoding: .utf8) ?? "[]"
-            } catch {
-                return .failure(.invalidPayload(details: "removal manifest: \(error)"))
+                manifestJSON = String(data: (try? encoder.encode(emptyManifest)) ?? Data(), encoding: .utf8) ?? "{}"
             }
         }
         do {
@@ -4094,7 +4270,12 @@ extension TransferCoordinator {
         lastReannounceAt.removeValue(forKey: recordID)
         metadataPromotionBackoff.removeValue(forKey: recordID)
         bumpEngineRevision(change: .removed(recordID))
-        pendingRemovalTokens.removeValue(forKey: request.token.rawValue)
+        pendingRemovalTokens = pendingRemovalTokens.filter { $0.value != recordID }
+        try? await persistence.cancelPendingRemovalTokens(
+            forRecordID: recordID.rawValue.uuidString,
+            excludingToken: request.token.rawValue,
+            at: Self.nowMilliseconds
+        )
 
         // Fail-closed evidence cleanup: the settled token/journal rows are
         // kept until the drop is confirmed; a failure surfaces as a fault and
@@ -4371,7 +4552,13 @@ extension TransferCoordinator {
                 port: candidate.proxy.port,
                 username: candidate.proxy.username,
                 password: password
-            )
+            ),
+            maxActiveDownloads: candidate.maxActiveDownloads,
+            maxActiveSeeds: candidate.maxActiveSeeds,
+            maxConnections: candidate.maxConnections,
+            announceToAllTrackers: candidate.announceToAllTrackers,
+            sequentialDownloadByDefault: candidate.sequentialDownloadByDefault,
+            performanceProfile: candidate.performanceProfile
         )
     }
     // MARK: - Creator Flow

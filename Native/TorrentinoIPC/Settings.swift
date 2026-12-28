@@ -12,6 +12,14 @@ import Foundation
 /// Agent-owned settings revision. Every successful apply bumps it exactly once.
 public typealias SettingsRevision = UInt64
 
+/// Performance profile controlling libtorrent threading, disk queue, and
+/// request pipeline tuning.
+public enum EnginePerformanceProfile: String, Codable, Sendable, Equatable, CaseIterable {
+    case lowPower
+    case balanced
+    case highSpeed
+}
+
 /// Candidate settings snapshot (v1 surface). All fields are always present;
 /// partial edits are expressed as a full candidate the UI assembled. Proxy
 /// credentials are deliberately absent: the password remains in Keychain and
@@ -27,6 +35,12 @@ public struct EngineSettings: Codable, Sendable, Equatable {
     public let natPmpEnabled: Bool
     public let encryptionEnabled: Bool
     public let proxy: ProxyConfiguration
+    public let maxActiveDownloads: Int
+    public let maxActiveSeeds: Int
+    public let maxConnections: Int
+    public let announceToAllTrackers: Bool
+    public let sequentialDownloadByDefault: Bool
+    public let performanceProfile: EnginePerformanceProfile
 
     private enum CodingKeys: String, CodingKey {
         case downloadDirectory
@@ -39,6 +53,12 @@ public struct EngineSettings: Codable, Sendable, Equatable {
         case natPmpEnabled
         case encryptionEnabled
         case proxy
+        case maxActiveDownloads
+        case maxActiveSeeds
+        case maxConnections
+        case announceToAllTrackers
+        case sequentialDownloadByDefault
+        case performanceProfile
     }
 
     public init(
@@ -51,7 +71,13 @@ public struct EngineSettings: Codable, Sendable, Equatable {
         upnpEnabled: Bool,
         natPmpEnabled: Bool,
         encryptionEnabled: Bool,
-        proxy: ProxyConfiguration = ProxyConfiguration(kind: .none, host: "", port: 0)
+        proxy: ProxyConfiguration = ProxyConfiguration(kind: .none, host: "", port: 0),
+        maxActiveDownloads: Int = 4,
+        maxActiveSeeds: Int = 8,
+        maxConnections: Int = 400,
+        announceToAllTrackers: Bool = true,
+        sequentialDownloadByDefault: Bool = false,
+        performanceProfile: EnginePerformanceProfile = .balanced
     ) {
         self.downloadDirectory = downloadDirectory
         self.maxDownloadBytesPerSec = maxDownloadBytesPerSec
@@ -63,6 +89,12 @@ public struct EngineSettings: Codable, Sendable, Equatable {
         self.natPmpEnabled = natPmpEnabled
         self.encryptionEnabled = encryptionEnabled
         self.proxy = proxy
+        self.maxActiveDownloads = maxActiveDownloads
+        self.maxActiveSeeds = maxActiveSeeds
+        self.maxConnections = maxConnections
+        self.announceToAllTrackers = announceToAllTrackers
+        self.sequentialDownloadByDefault = sequentialDownloadByDefault
+        self.performanceProfile = performanceProfile
     }
 
     public init(from decoder: Decoder) throws {
@@ -80,6 +112,12 @@ public struct EngineSettings: Codable, Sendable, Equatable {
         // record, so an old generation safely decodes as proxy disabled.
         self.proxy = try container.decodeIfPresent(ProxyConfiguration.self, forKey: .proxy)
             ?? ProxyConfiguration(kind: .none, host: "", port: 0)
+        self.maxActiveDownloads = try container.decodeIfPresent(Int.self, forKey: .maxActiveDownloads) ?? 4
+        self.maxActiveSeeds = try container.decodeIfPresent(Int.self, forKey: .maxActiveSeeds) ?? 8
+        self.maxConnections = try container.decodeIfPresent(Int.self, forKey: .maxConnections) ?? 400
+        self.announceToAllTrackers = try container.decodeIfPresent(Bool.self, forKey: .announceToAllTrackers) ?? true
+        self.sequentialDownloadByDefault = try container.decodeIfPresent(Bool.self, forKey: .sequentialDownloadByDefault) ?? false
+        self.performanceProfile = try container.decodeIfPresent(EnginePerformanceProfile.self, forKey: .performanceProfile) ?? .balanced
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -94,6 +132,12 @@ public struct EngineSettings: Codable, Sendable, Equatable {
         try container.encode(natPmpEnabled, forKey: .natPmpEnabled)
         try container.encode(encryptionEnabled, forKey: .encryptionEnabled)
         try container.encode(proxy, forKey: .proxy)
+        try container.encode(maxActiveDownloads, forKey: .maxActiveDownloads)
+        try container.encode(maxActiveSeeds, forKey: .maxActiveSeeds)
+        try container.encode(maxConnections, forKey: .maxConnections)
+        try container.encode(announceToAllTrackers, forKey: .announceToAllTrackers)
+        try container.encode(sequentialDownloadByDefault, forKey: .sequentialDownloadByDefault)
+        try container.encode(performanceProfile, forKey: .performanceProfile)
     }
 
     /// v1 defaults. Not a source of truth — only the fallback before the agent
@@ -108,7 +152,13 @@ public struct EngineSettings: Codable, Sendable, Equatable {
         upnpEnabled: true,
         natPmpEnabled: true,
         encryptionEnabled: true,
-        proxy: ProxyConfiguration(kind: .none, host: "", port: 0)
+        proxy: ProxyConfiguration(kind: .none, host: "", port: 0),
+        maxActiveDownloads: 4,
+        maxActiveSeeds: 8,
+        maxConnections: 400,
+        announceToAllTrackers: true,
+        sequentialDownloadByDefault: false,
+        performanceProfile: .balanced
     )
 }
 
@@ -140,6 +190,15 @@ public enum SettingsRules {
         }
         if settings.listenPort < 1 || settings.listenPort > 65535 {
             errors.append(SettingsValidationError(field: "listenPort", message: "settings.validation.listen_port_range"))
+        }
+        if settings.maxActiveDownloads < 1 || settings.maxActiveDownloads > 50 {
+            errors.append(SettingsValidationError(field: "maxActiveDownloads", message: "settings.validation.active_downloads_range"))
+        }
+        if settings.maxActiveSeeds < 1 || settings.maxActiveSeeds > 100 {
+            errors.append(SettingsValidationError(field: "maxActiveSeeds", message: "settings.validation.active_seeds_range"))
+        }
+        if settings.maxConnections < 10 || settings.maxConnections > 2000 {
+            errors.append(SettingsValidationError(field: "maxConnections", message: "settings.validation.max_connections_range"))
         }
         if settings.proxy.kind != .none {
             if settings.proxy.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

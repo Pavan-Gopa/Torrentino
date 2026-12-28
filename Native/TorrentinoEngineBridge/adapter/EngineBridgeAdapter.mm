@@ -28,10 +28,13 @@ using torrentino::bridge::EngineAlertKind;
 using torrentino::bridge::EngineBridge;
 using torrentino::bridge::HealthDTO;
 using torrentino::bridge::IndependentTorrentIdentity;
+using torrentino::bridge::PeerInfoDTO;
 using torrentino::bridge::RemovalResult;
 using torrentino::bridge::RemovalToken;
 using torrentino::bridge::ResumeDataDTO;
 using torrentino::bridge::SessionConfiguration;
+using torrentino::bridge::SessionStateDTO;
+using torrentino::bridge::TrackerStatusDTO;
 using torrentino::bridge::TrackerTiers;
 using torrentino::bridge::TorrentLimits;
 using torrentino::bridge::TorrentRecordID;
@@ -129,6 +132,13 @@ std::optional<double> optionalDoubleValue(NSDictionary* dict, const char* key)
 	id value = dict[jsonKey(key)];
 	return [value isKindOfClass:[NSNumber class]]
 		? std::optional<double>([value doubleValue]) : std::nullopt;
+}
+
+std::optional<bool> optionalBoolValue(NSDictionary* dict, const char* key)
+{
+	id value = dict[jsonKey(key)];
+	return [value isKindOfClass:[NSNumber class]]
+		? std::optional<bool>([value boolValue]) : std::nullopt;
 }
 
 void setInvalidArgument(NSError** error, NSString* message)
@@ -342,6 +352,9 @@ SessionConfiguration configurationFromJSON(NSDictionary* dict)
 	config.peer_id_prefix = std::string(stringValue(dict, "peer-id-prefix", @"-TT0400-").UTF8String);
 	config.operation_timeout_ms = uint32Value(dict, "operation-timeout-ms", 10000);
 	config.alert_queue_size = uint32Value(dict, "alert-queue-size", 8000);
+	config.announce_to_all_trackers = boolValue(dict, "announce-to-all-trackers", true);
+	config.performance_profile = std::string(stringValue(dict, "performance-profile", @"balanced").UTF8String);
+	config.session_state = base64ToBytes(dict, "session-state");
 	return config;
 }
 
@@ -356,6 +369,7 @@ TorrentLimits torrentLimitsFromJSON(NSDictionary* dict)
 	result.max_upload_bytes_per_sec = optionalInt64Value(limits, "maxUploadBytesPerSec");
 	result.ratio_limit = optionalDoubleValue(limits, "ratioLimit");
 	result.seed_time_seconds = optionalInt64Value(limits, "seedTimeSeconds");
+	result.sequential_download = optionalBoolValue(limits, "sequentialDownload");
 	return result;
 }
 
@@ -384,6 +398,8 @@ AddSpecification addSpecificationFromJSON(NSDictionary* dict)
 			}
 		}
 	}
+	spec.resume_data = base64ToBytes(dict, "resume-data");
+	spec.sequential_download = boolValue(dict, "sequential-download", false);
 	return spec;
 }
 
@@ -521,6 +537,56 @@ NSDictionary* resumeDataToJSON(const ResumeDataDTO& resume)
 		jsonKey("torrent-id") : [NSString stringWithUTF8String:resume.torrent_id.c_str()],
 		jsonKey("resume-data") : bytesToBase64(resume.resume_data),
 	};
+}
+
+NSDictionary* sessionStateToJSON(const SessionStateDTO& state)
+{
+	return @{
+		jsonKey("session-state") : bytesToBase64(state.session_state),
+	};
+}
+
+NSArray* trackersToJSON(const std::vector<TrackerStatusDTO>& trackers)
+{
+	NSMutableArray* array = [NSMutableArray arrayWithCapacity:trackers.size()];
+	for (const TrackerStatusDTO& t : trackers) {
+		[array addObject:@{
+			jsonKey("url") : [NSString stringWithUTF8String:t.url.c_str()],
+			jsonKey("tier") : @(t.tier),
+			jsonKey("status") : [NSString stringWithUTF8String:t.status.c_str()],
+			jsonKey("seeds") : @(t.seeds),
+			jsonKey("peers") : @(t.peers),
+			jsonKey("message") : [NSString stringWithUTF8String:t.message.c_str()],
+		}];
+	}
+	return array;
+}
+
+NSArray* peersToJSON(const std::vector<PeerInfoDTO>& peers)
+{
+	NSMutableArray* array = [NSMutableArray arrayWithCapacity:peers.size()];
+	for (const PeerInfoDTO& p : peers) {
+		[array addObject:@{
+			jsonKey("peer-id") : [NSString stringWithUTF8String:p.peer_id.c_str()],
+			jsonKey("ip-address") : [NSString stringWithUTF8String:p.ip_address.c_str()],
+			jsonKey("port") : @(p.port),
+			jsonKey("client-name") : [NSString stringWithUTF8String:p.client_name.c_str()],
+			jsonKey("download-rate") : @(p.download_rate),
+			jsonKey("upload-rate") : @(p.upload_rate),
+			jsonKey("progress") : @(p.progress),
+			jsonKey("is-seed") : @(p.is_seed),
+		}];
+	}
+	return array;
+}
+
+NSArray* fileProgressToJSON(const std::vector<std::int64_t>& progress)
+{
+	NSMutableArray* array = [NSMutableArray arrayWithCapacity:progress.size()];
+	for (const std::int64_t bytes : progress) {
+		[array addObject:@(bytes)];
+	}
+	return array;
 }
 
 NSDictionary* commitMetadataOnlyResultToJSON(const CommitMetadataOnlyResult& result)
@@ -890,6 +956,56 @@ NSData* voidResultToData(const torrentino::bridge::Result<void>& result,
 		const TorrentRecordID id = std::string(stringValue(dict, "torrent-id", @"").UTF8String);
 		auto result = _engine->requestResumeData(id);
 		return resultToData(result, resumeDataToJSON, error);
+	}, error);
+}
+
+- (nullable NSData *)saveSessionStateWithError:(NSError *_Nullable *_Nullable)error
+{
+	return runBridge([&]() -> NSData* {
+		auto result = _engine->saveSessionState();
+		return resultToData(result, sessionStateToJSON, error);
+	}, error);
+}
+
+- (nullable NSData *)torrentTrackersWithPayloadData:(NSData *)payloadData
+											  error:(NSError *_Nullable *_Nullable)error
+{
+	return runBridge([&]() -> NSData* {
+		NSDictionary* dict = toJSON(payloadData, error);
+		if (dict == nil) {
+			return nil;
+		}
+		const TorrentRecordID id = std::string(stringValue(dict, "torrent-id", @"").UTF8String);
+		auto result = _engine->torrentTrackers(id);
+		return resultToData(result, trackersToJSON, error);
+	}, error);
+}
+
+- (nullable NSData *)torrentPeersWithPayloadData:(NSData *)payloadData
+										   error:(NSError *_Nullable *_Nullable)error
+{
+	return runBridge([&]() -> NSData* {
+		NSDictionary* dict = toJSON(payloadData, error);
+		if (dict == nil) {
+			return nil;
+		}
+		const TorrentRecordID id = std::string(stringValue(dict, "torrent-id", @"").UTF8String);
+		auto result = _engine->torrentPeers(id);
+		return resultToData(result, peersToJSON, error);
+	}, error);
+}
+
+- (nullable NSData *)fileProgressWithPayloadData:(NSData *)payloadData
+										   error:(NSError *_Nullable *_Nullable)error
+{
+	return runBridge([&]() -> NSData* {
+		NSDictionary* dict = toJSON(payloadData, error);
+		if (dict == nil) {
+			return nil;
+		}
+		const TorrentRecordID id = std::string(stringValue(dict, "torrent-id", @"").UTF8String);
+		auto result = _engine->fileProgress(id);
+		return resultToData(result, fileProgressToJSON, error);
 	}, error);
 }
 

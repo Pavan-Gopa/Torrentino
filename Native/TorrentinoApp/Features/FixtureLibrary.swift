@@ -41,7 +41,7 @@ enum TorrentListFilter: String, CaseIterable, Identifiable, Hashable {
         case .downloading:
             return torrent.desiredState != .paused
                 && [.downloading, .fetchingMetadata, .checking, .queued].contains(torrent.activity)
-        case .seeding: return torrent.activity == .seeding
+        case .seeding: return torrent.desiredState != .paused && torrent.activity == .seeding
         case .paused: return torrent.desiredState == .paused
         }
     }

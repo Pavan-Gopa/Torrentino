@@ -16,6 +16,8 @@
 #include <libtorrent/hex.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
+#include <libtorrent/peer_info.hpp>
+#include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
 #include <libtorrent/settings_pack.hpp>
@@ -364,9 +366,12 @@ lt::settings_pack make_settings(const SessionConfiguration& config)
 	lt::settings_pack pack;
 	// listen_interfaces with port 0 asks the OS for an ephemeral port
 	// (hermetic, WP-01 rule); the boot report reads it back via listen_port().
+	// When a real listen port is configured, bind dual-stack IPv4 + IPv6 so
+	// peers behind CGNAT can connect directly over IPv6 as well.
 	if (config.listen_port > 0) {
+		const std::string portStr = std::to_string(config.listen_port);
 		pack.set_str(lt::settings_pack::listen_interfaces,
-			"0.0.0.0:" + std::to_string(config.listen_port));
+			"0.0.0.0:" + portStr + ",[::]:" + portStr);
 	} else {
 		pack.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0");
 	}
@@ -377,13 +382,74 @@ lt::settings_pack make_settings(const SessionConfiguration& config)
 		static_cast<int>(static_cast<std::uint32_t>(kAlertMask)));
 	pack.set_str(lt::settings_pack::peer_fingerprint, config.peer_id_prefix);
 	pack.set_bool(lt::settings_pack::enable_dht, config.enable_dht);
+	if (config.enable_dht) {
+		pack.set_str(lt::settings_pack::dht_bootstrap_nodes,
+			"dht.libtorrent.org:25401,"
+			"router.bittorrent.com:6881,"
+			"router.utorrent.com:6881,"
+			"dht.transmissionbt.com:6881");
+	}
 	pack.set_bool(lt::settings_pack::enable_lsd, config.enable_lsd);
 	pack.set_bool(lt::settings_pack::enable_upnp, config.enable_upnp);
 	pack.set_bool(lt::settings_pack::enable_natpmp, config.enable_natpmp);
+	pack.set_bool(lt::settings_pack::enable_incoming_utp, true);
+	pack.set_bool(lt::settings_pack::enable_outgoing_utp, true);
+	pack.set_bool(lt::settings_pack::validate_https_trackers, true);
+	pack.set_bool(lt::settings_pack::announce_to_all_tiers, true);
+	pack.set_bool(lt::settings_pack::announce_to_all_trackers,
+		config.announce_to_all_trackers);
+
 	pack.set_int(lt::settings_pack::connections_limit, config.max_connections);
 	pack.set_int(lt::settings_pack::active_downloads, config.max_active_downloads);
 	pack.set_int(lt::settings_pack::active_seeds, config.max_active_seeds);
-	pack.set_int(lt::settings_pack::connection_speed, config.max_connection_attempts);
+	pack.set_int(lt::settings_pack::active_limit,
+		std::max(16, config.max_active_downloads + config.max_active_seeds + 10));
+
+	// Tune disk I/O, hashing threads, and piece request pipelines according
+	// to the active performance profile and available Apple Silicon cores.
+	const int cores = std::max(2, static_cast<int>(std::thread::hardware_concurrency()));
+	const bool highSpeed = config.performance_profile == "highSpeed";
+	const bool lowPower = config.performance_profile == "lowPower";
+
+	const int connectionSpeed = highSpeed
+		? std::max(config.max_connection_attempts, 50)
+		: (lowPower ? std::min(config.max_connection_attempts, 10)
+			: std::max(config.max_connection_attempts, 30));
+	pack.set_int(lt::settings_pack::connection_speed, connectionSpeed);
+
+	const int aioThreads = highSpeed
+		? std::min(16, std::max(8, cores))
+		: (lowPower ? 2 : std::min(10, std::max(4, cores)));
+	const int hashingThreads = highSpeed
+		? std::min(4, std::max(2, cores / 2))
+		: (lowPower ? 1 : 2);
+	pack.set_int(lt::settings_pack::aio_threads, aioThreads);
+	pack.set_int(lt::settings_pack::hashing_threads, hashingThreads);
+
+	// Respect config.cache_bytes for the disk write queue so high-speed links
+	// avoid the 1 MB default sawtooth stall.
+	const std::int64_t cappedCache = std::clamp<std::int64_t>(
+		config.cache_bytes, 4 * 1024 * 1024, 128 * 1024 * 1024);
+	const int queuedDiskBytes = highSpeed
+		? static_cast<int>(std::max<std::int64_t>(cappedCache, 32 * 1024 * 1024))
+		: (lowPower
+			? static_cast<int>(std::min<std::int64_t>(cappedCache, 8 * 1024 * 1024))
+			: static_cast<int>(std::max<std::int64_t>(cappedCache / 2, 16 * 1024 * 1024)));
+	pack.set_int(lt::settings_pack::max_queued_disk_bytes, queuedDiskBytes);
+	pack.set_int(lt::settings_pack::checking_mem_usage,
+		highSpeed ? 4096 : (lowPower ? 512 : 2048));
+	pack.set_int(lt::settings_pack::file_pool_size,
+		highSpeed ? 512 : (lowPower ? 64 : 256));
+	pack.set_int(lt::settings_pack::max_out_request_queue,
+		highSpeed ? 2500 : (lowPower ? 500 : 1500));
+	pack.set_int(lt::settings_pack::max_allowed_in_request_queue,
+		highSpeed ? 3000 : (lowPower ? 500 : 2000));
+	pack.set_int(lt::settings_pack::send_buffer_watermark,
+		highSpeed ? (6 * 1024 * 1024) : (lowPower ? (1 * 1024 * 1024) : (3 * 1024 * 1024)));
+	pack.set_int(lt::settings_pack::send_buffer_low_watermark,
+		highSpeed ? (2 * 1024 * 1024) : (512 * 1024));
+	pack.set_int(lt::settings_pack::send_buffer_watermark_factor, 150);
+
 	pack.set_int(lt::settings_pack::download_rate_limit,
 		static_cast<int>(config.max_download_bytes_per_sec));
 	pack.set_int(lt::settings_pack::upload_rate_limit,
@@ -418,11 +484,10 @@ lt::settings_pack make_settings(const SessionConfiguration& config)
 		static_cast<int>(config.encryption_enabled
 			? lt::settings_pack::pe_both
 			: lt::settings_pack::pe_plaintext));
-	// Local-first determinism inherited from the WP-01 bakeoff: fast
-	// reconnects and short timeouts keep shutdown from leaving a half-open
-	// connection storm behind.
+	// Keep reconnects snappy while giving slower/distant seeds enough time to
+	// complete the TCP/uTP handshake.
 	pack.set_int(lt::settings_pack::min_reconnect_time, 1);
-	pack.set_int(lt::settings_pack::peer_connect_timeout, 5);
+	pack.set_int(lt::settings_pack::peer_connect_timeout, 7);
 	pack.set_bool(lt::settings_pack::smooth_connects, false);
 	return pack;
 }
@@ -598,6 +663,20 @@ struct EngineBridge::Impl {
 
 		try {
 			lt::session_params params(make_settings(config));
+			if (!config.session_state.empty()) {
+				try {
+					lt::session_params restored = lt::read_session_params(
+						lt::span<char const>(
+							config.session_state.data(),
+							static_cast<std::ptrdiff_t>(config.session_state.size())),
+						lt::session_handle::save_dht_state);
+					// Keep the warm DHT routing table while guaranteeing our
+					// explicit session settings always win.
+					params.dht_state = std::move(restored.dht_state);
+				} catch (...) {
+					// Corrupt or incompatible saved DHT state: start cold safely.
+				}
+			}
 			session_ = std::make_unique<lt::session>(std::move(params));
 
 			// Give the listen socket a bounded chance to bind. session() takes
@@ -746,7 +825,7 @@ struct EngineBridge::Impl {
 		}
 	}
 
-	void pumpLocked()
+	void pumpLocked(bool includeHandleSnapshots = false)
 	{
 		scratch_.clear();
 		session_->pop_alerts(&scratch_);
@@ -768,13 +847,15 @@ struct EngineBridge::Impl {
 			}
 			pending_.push_back(convertAlert(*alert));
 		}
-		for (const auto& [id, handle] : handles_) {
-			if (!handle.is_valid()) continue;
-			EngineAlertDTO dto;
-			dto.kind = EngineAlertKind::state_changed;
-			dto.torrent_id = id;
-			fill_progress_dto(handle, dto);
-			pending_.push_back(std::move(dto));
+		if (includeHandleSnapshots) {
+			for (const auto& [id, handle] : handles_) {
+				if (!handle.is_valid()) continue;
+				EngineAlertDTO dto;
+				dto.kind = EngineAlertKind::state_changed;
+				dto.torrent_id = id;
+				fill_progress_dto(handle, dto);
+				pending_.push_back(std::move(dto));
+			}
 		}
 	}
 
@@ -786,10 +867,9 @@ struct EngineBridge::Impl {
 
 	std::vector<EngineAlertDTO> drainLocked(std::size_t max_count)
 	{
-		// Pump new alerts from the session before draining the pending queue.
-		// Without this, alerts posted after startup (e.g., add_torrent_alert,
-		// state_changed_alert, torrent_checked_alert) would never be seen.
-		pumpLocked();
+		// Pump new alerts and refresh handle progress once per drain (avoiding
+		// per-handle blocking status() calls inside internal 50ms wait loops).
+		pumpLocked(true);
 
 		// 0 is documented as "no cap": the default drain request must never
 		// accidentally keep alerts queued (that is how a batch is missed).
@@ -1002,13 +1082,50 @@ struct EngineBridge::Impl {
 			if (!targetHashes.has_v1() && !targetHashes.has_v2() && atp.ti) {
 				targetHashes = atp.ti->info_hashes();
 			}
+			// Fast resume: when valid resume_data matches the same torrent
+			// identity, adopt its verified piece bitfields/timestamps so
+			// restarts skip full multi-GB disk re-hashing, while still letting
+			// the coordinator's authoritative save_path, trackers, flags, and
+			// file priorities take precedence below.
+			if (!spec.resume_data.empty() && !spec.metadata_only) {
+				lt::error_code ec;
+				lt::add_torrent_params resumed = lt::read_resume_data(
+					lt::span<char const>(
+						spec.resume_data.data(),
+						static_cast<std::ptrdiff_t>(spec.resume_data.size())),
+					ec);
+				if (!ec) {
+					lt::info_hash_t resumedHashes = resumed.info_hashes;
+					if (!resumedHashes.has_v1() && !resumedHashes.has_v2() && resumed.ti) {
+						resumedHashes = resumed.ti->info_hashes();
+					}
+					const bool v1Matches = targetHashes.has_v1() && resumedHashes.has_v1()
+						&& targetHashes.v1 == resumedHashes.v1;
+					const bool v2Matches = targetHashes.has_v2() && resumedHashes.has_v2()
+						&& targetHashes.v2 == resumedHashes.v2;
+					if (v1Matches || v2Matches) {
+						if (atp.ti) {
+							resumed.ti = atp.ti;
+						}
+						if (!atp.trackers.empty()) {
+							resumed.trackers = std::move(atp.trackers);
+							resumed.tracker_tiers = std::move(atp.tracker_tiers);
+						}
+						atp = std::move(resumed);
+					}
+				}
+			}
 			atp.save_path = savePath;
 			// Deterministic flags: the coordinator owns the state machine, so
 			// the engine neither auto-manages nor inherits seed-mode flags.
 			atp.flags &= ~lt::torrent_flags::auto_managed;
 			atp.flags &= ~lt::torrent_flags::paused;
+			atp.flags &= ~lt::torrent_flags::sequential_download;
 			if (spec.paused) {
 				atp.flags |= lt::torrent_flags::paused;
+			}
+			if (spec.sequential_download && !spec.metadata_only) {
+				atp.flags |= lt::torrent_flags::sequential_download;
 			}
 			// WP22.D7 (ADR-022): metadata-only guard. upload_mode makes no
 			// piece requests; default_dont_download pins every file libtorrent
@@ -1376,6 +1493,32 @@ struct EngineBridge::Impl {
 			const lt::torrent_handle& handle = found.value();
 			handle.set_download_limit(toLimit(limits.max_download_bytes_per_sec));
 			handle.set_upload_limit(toLimit(limits.max_upload_bytes_per_sec));
+			if (limits.sequential_download.has_value()) {
+				if (*limits.sequential_download) {
+					handle.set_flags(lt::torrent_flags::sequential_download);
+					// Prioritize first & last pieces of each wanted file so
+					// media containers (MKV/MP4 cues/moov atoms) play early.
+					if (const auto ti = handle.torrent_file()) {
+						const auto& fs = ti->layout();
+						const auto prios = handle.get_file_priorities();
+						for (lt::file_index_t idx{0}; idx < lt::file_index_t{fs.num_files()}; ++idx) {
+							const std::size_t rawIdx = static_cast<std::size_t>(static_cast<int>(idx));
+							if (rawIdx < prios.size() && prios[rawIdx] == lt::dont_download) {
+								continue;
+							}
+							if (fs.file_size(idx) <= 0) {
+								continue;
+							}
+							const lt::piece_index_t first = ti->map_file(idx, 0, 1).piece;
+							const lt::piece_index_t last = ti->map_file(idx, fs.file_size(idx) - 1, 1).piece;
+							handle.piece_priority(first, lt::top_priority);
+							handle.piece_priority(last, lt::top_priority);
+						}
+					}
+				} else {
+					handle.unset_flags(lt::torrent_flags::sequential_download);
+				}
+			}
 			return Result<void>::success();
 		} catch (const std::exception& e) {
 			return Result<void>::failed(BridgeError::engine_failure,
@@ -1881,6 +2024,147 @@ struct EngineBridge::Impl {
 		}
 	}
 
+	Result<std::vector<TrackerStatusDTO>> torrentTrackers(const TorrentRecordID& id)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		const Result<void> started = requireStartedLocked();
+		if (!started.is_ok()) {
+			return Result<std::vector<TrackerStatusDTO>>::failed(started.error_code(), started.error_message());
+		}
+		const Result<lt::torrent_handle> found = findHandleLocked(id);
+		if (!found.is_ok()) {
+			return Result<std::vector<TrackerStatusDTO>>::failed(found.error_code(), found.error_message());
+		}
+		try {
+			const std::vector<lt::announce_entry> entries = found.value().trackers();
+			std::vector<TrackerStatusDTO> out;
+			out.reserve(entries.size());
+			for (const lt::announce_entry& entry : entries) {
+				TrackerStatusDTO dto;
+				dto.url = entry.url;
+				dto.tier = static_cast<int>(entry.tier);
+				bool anyWorking = false;
+				bool anyUpdating = false;
+				bool anyError = false;
+				int bestSeeds = -1;
+				int bestPeers = -1;
+				std::string lastMessage;
+				for (const lt::announce_endpoint& ep : entry.endpoints) {
+					for (const lt::protocol_version proto : {lt::protocol_version::V1, lt::protocol_version::V2}) {
+						const lt::announce_infohash& info = ep.info_hashes[proto];
+						if (info.updating) {
+							anyUpdating = true;
+						}
+						if (info.scrape_complete > bestSeeds) {
+							bestSeeds = info.scrape_complete;
+						}
+						if (info.scrape_incomplete > bestPeers) {
+							bestPeers = info.scrape_incomplete;
+						}
+						if (info.fails > 0 || info.last_error) {
+							anyError = true;
+							if (lastMessage.empty()) {
+								lastMessage = !info.message.empty()
+									? info.message
+									: info.last_error.message();
+							}
+						} else if (info.start_sent || info.complete_sent || info.scrape_complete >= 0) {
+							anyWorking = true;
+							if (!info.message.empty() && lastMessage.empty()) {
+								lastMessage = info.message;
+							}
+						}
+					}
+				}
+				if (anyWorking) {
+					dto.status = "working";
+				} else if (anyUpdating) {
+					dto.status = "updating";
+				} else if (anyError) {
+					dto.status = "notWorking";
+				} else {
+					dto.status = "updating";
+				}
+				dto.seeds = bestSeeds >= 0 ? bestSeeds : 0;
+				dto.peers = bestPeers >= 0 ? bestPeers : 0;
+				dto.message = std::move(lastMessage);
+				out.push_back(std::move(dto));
+			}
+			return Result<std::vector<TrackerStatusDTO>>::ok(std::move(out));
+		} catch (const std::exception& e) {
+			return Result<std::vector<TrackerStatusDTO>>::failed(
+				BridgeError::engine_failure, std::string("torrentTrackers failed: ") + e.what());
+		} catch (...) {
+			return Result<std::vector<TrackerStatusDTO>>::failed(
+				BridgeError::internal, "torrentTrackers failed: unknown exception");
+		}
+	}
+
+	Result<std::vector<PeerInfoDTO>> torrentPeers(const TorrentRecordID& id)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		const Result<void> started = requireStartedLocked();
+		if (!started.is_ok()) {
+			return Result<std::vector<PeerInfoDTO>>::failed(started.error_code(), started.error_message());
+		}
+		const Result<lt::torrent_handle> found = findHandleLocked(id);
+		if (!found.is_ok()) {
+			return Result<std::vector<PeerInfoDTO>>::failed(found.error_code(), found.error_message());
+		}
+		try {
+			std::vector<lt::peer_info> peers;
+			found.value().get_peer_info(peers);
+			std::vector<PeerInfoDTO> out;
+			out.reserve(peers.size());
+			for (const lt::peer_info& peer : peers) {
+				PeerInfoDTO dto;
+				dto.peer_id = lt::aux::to_hex(peer.pid);
+				const auto endpoint = peer.remote_endpoint();
+				dto.ip_address = endpoint.address().to_string();
+				dto.port = endpoint.port();
+				dto.client_name = peer.client;
+				dto.download_rate = static_cast<std::int64_t>(
+					peer.payload_down_speed > 0 ? peer.payload_down_speed : peer.down_speed);
+				dto.upload_rate = static_cast<std::int64_t>(
+					peer.payload_up_speed > 0 ? peer.payload_up_speed : peer.up_speed);
+				dto.progress = static_cast<double>(peer.progress);
+				dto.is_seed = (peer.flags & lt::peer_info::seed) != lt::peer_flags_t{};
+				out.push_back(std::move(dto));
+			}
+			return Result<std::vector<PeerInfoDTO>>::ok(std::move(out));
+		} catch (const std::exception& e) {
+			return Result<std::vector<PeerInfoDTO>>::failed(
+				BridgeError::engine_failure, std::string("torrentPeers failed: ") + e.what());
+		} catch (...) {
+			return Result<std::vector<PeerInfoDTO>>::failed(
+				BridgeError::internal, "torrentPeers failed: unknown exception");
+		}
+	}
+
+	Result<std::vector<std::int64_t>> fileProgress(const TorrentRecordID& id)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		const Result<void> started = requireStartedLocked();
+		if (!started.is_ok()) {
+			return Result<std::vector<std::int64_t>>::failed(started.error_code(), started.error_message());
+		}
+		const Result<lt::torrent_handle> found = findHandleLocked(id);
+		if (!found.is_ok()) {
+			return Result<std::vector<std::int64_t>>::failed(found.error_code(), found.error_message());
+		}
+		try {
+			std::vector<std::int64_t> progress =
+				found.value().file_progress(lt::torrent_handle::piece_granularity);
+			return Result<std::vector<std::int64_t>>::ok(std::move(progress));
+		} catch (const std::exception& e) {
+			return Result<std::vector<std::int64_t>>::failed(
+				BridgeError::engine_failure, std::string("fileProgress failed: ") + e.what());
+		} catch (...) {
+			return Result<std::vector<std::int64_t>>::failed(
+				BridgeError::internal, "fileProgress failed: unknown exception");
+		}
+	}
+
 	HealthDTO health() const
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
@@ -2245,6 +2529,45 @@ Result<SessionStateDTO> EngineBridge::saveSessionState() noexcept
 	} catch (...) {
 		return Result<SessionStateDTO>::failed(BridgeError::internal,
 			detail::internal_message("saveSessionState: unknown exception"));
+	}
+}
+
+Result<std::vector<TrackerStatusDTO>> EngineBridge::torrentTrackers(
+	const TorrentRecordID& id) noexcept
+{
+	try {
+		return impl_->torrentTrackers(id);
+	} catch (const std::exception& e) {
+		return Result<std::vector<TrackerStatusDTO>>::failed(BridgeError::internal, e.what());
+	} catch (...) {
+		return Result<std::vector<TrackerStatusDTO>>::failed(BridgeError::internal,
+			detail::internal_message("torrentTrackers: unknown exception"));
+	}
+}
+
+Result<std::vector<PeerInfoDTO>> EngineBridge::torrentPeers(
+	const TorrentRecordID& id) noexcept
+{
+	try {
+		return impl_->torrentPeers(id);
+	} catch (const std::exception& e) {
+		return Result<std::vector<PeerInfoDTO>>::failed(BridgeError::internal, e.what());
+	} catch (...) {
+		return Result<std::vector<PeerInfoDTO>>::failed(BridgeError::internal,
+			detail::internal_message("torrentPeers: unknown exception"));
+	}
+}
+
+Result<std::vector<std::int64_t>> EngineBridge::fileProgress(
+	const TorrentRecordID& id) noexcept
+{
+	try {
+		return impl_->fileProgress(id);
+	} catch (const std::exception& e) {
+		return Result<std::vector<std::int64_t>>::failed(BridgeError::internal, e.what());
+	} catch (...) {
+		return Result<std::vector<std::int64_t>>::failed(BridgeError::internal,
+			detail::internal_message("fileProgress: unknown exception"));
 	}
 }
 

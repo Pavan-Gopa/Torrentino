@@ -36,6 +36,10 @@ public actor BridgeTransferEngine: TransferEngine {
     }
 
     public func start(configuration: EngineSettings? = nil) async throws {
+        try await start(configuration: configuration, sessionState: nil)
+    }
+
+    public func start(configuration: EngineSettings?, sessionState: Data?) async throws {
         guard !started else { return }
         // Bridge defaults: ephemeral loopback port, DHT off (WP-01 hermetic).
         let bridgeConfiguration: SessionConfigurationDTO
@@ -43,7 +47,8 @@ public actor BridgeTransferEngine: TransferEngine {
             activeSettings = configuration
             bridgeConfiguration = EngineCoordinator.sessionConfiguration(
                 for: configuration,
-                budget: resourceBudget
+                budget: resourceBudget,
+                sessionState: sessionState
             )
         } else {
             bridgeConfiguration = Self.defaultSessionConfiguration(for: resourceBudget)
@@ -54,6 +59,54 @@ public actor BridgeTransferEngine: TransferEngine {
             // Underlying EngineCoordinator was already started
         }
         started = true
+    }
+
+    public func saveSessionState() async throws -> Data {
+        do {
+            return try await coordinator.saveSessionState().sessionState
+        } catch {
+            throw Self.mappedBridgeError(error, operation: "saveSessionState")
+        }
+    }
+
+    public func torrentTrackers(torrentID: String) async throws -> [TrackerEntry] {
+        let rows = try await coordinator.torrentTrackers(torrentID: torrentID)
+        var urlIndicesByTier: [Int: Int] = [:]
+        return rows.map { row in
+            let urlIndex = urlIndicesByTier[row.tier, default: 0]
+            urlIndicesByTier[row.tier] = urlIndex + 1
+            let status = TrackerStatus(rawValue: row.status) ?? .updating
+            let message = row.message?.isEmpty == true ? nil : row.message
+            return TrackerEntry(
+                url: row.url,
+                status: status,
+                seeds: max(0, row.seeds),
+                peers: max(0, row.peers),
+                message: message,
+                tierIndex: row.tier,
+                urlIndex: urlIndex
+            )
+        }
+    }
+
+    public func torrentPeers(torrentID: String) async throws -> [PeerEntry] {
+        let rows = try await coordinator.torrentPeers(torrentID: torrentID)
+        return rows.map { row in
+            PeerEntry(
+                peerID: row.peerID,
+                ipAddress: row.ipAddress,
+                port: row.port,
+                clientName: row.clientName?.isEmpty == true ? nil : row.clientName,
+                downloadBytesPerSec: max(0, row.downloadRate),
+                uploadBytesPerSec: max(0, row.uploadRate),
+                progress: min(1, max(0, row.progress)),
+                isSeed: row.isSeed
+            )
+        }
+    }
+
+    public func fileProgress(torrentID: String) async throws -> [Int64] {
+        try await coordinator.fileProgress(torrentID: torrentID)
     }
 
     public func apply(settings: EngineSettings) async throws {
@@ -228,7 +281,7 @@ public actor BridgeTransferEngine: TransferEngine {
             TorrentinoLog.record(category: "transfer", level: "debug", message: drainMessage)
         }
         for alert in alerts {
-            guard let torrentID = alert.torrentID else { continue }
+            guard let torrentID = alert.torrentID, !torrentID.isEmpty else { continue }
             if let savePath = alert.savePath, !savePath.isEmpty {
                 savePathsByTorrentID[torrentID] = savePath
             }

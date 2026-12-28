@@ -69,13 +69,28 @@ public struct FileEntry: Codable, Sendable, Equatable {
     public let sizeBytes: Int64
     public let kind: FileKind
     public let selection: FileSelectionPriority
+    /// Live bytes downloaded for this file (nil when unknown/directory).
+    public let downloadedBytes: Int64?
 
-    public init(relativePath: String, name: String, sizeBytes: Int64, kind: FileKind, selection: FileSelectionPriority) {
+    public var progressFraction: Double? {
+        guard kind == .file, let downloadedBytes, sizeBytes > 0 else { return nil }
+        return min(1, max(0, Double(downloadedBytes) / Double(sizeBytes)))
+    }
+
+    public init(
+        relativePath: String,
+        name: String,
+        sizeBytes: Int64,
+        kind: FileKind,
+        selection: FileSelectionPriority,
+        downloadedBytes: Int64? = nil
+    ) {
         self.relativePath = relativePath
         self.name = name
         self.sizeBytes = sizeBytes
         self.kind = kind
         self.selection = selection
+        self.downloadedBytes = downloadedBytes
     }
 }
 

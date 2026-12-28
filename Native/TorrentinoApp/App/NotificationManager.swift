@@ -72,13 +72,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     var notifyOnError: Bool = true
 
     private var transitionTracker = NotificationTransitionTracker()
+    private let notificationCenterAvailable: Bool
 
     override private init() {
+        self.notificationCenterAvailable = Bundle.main.bundleURL.pathExtension == "app"
         super.init()
-        UNUserNotificationCenter.current().delegate = self
+        if notificationCenterAvailable {
+            UNUserNotificationCenter.current().delegate = self
+        }
     }
 
     func requestAuthorization() {
+        guard notificationCenterAvailable else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
@@ -115,6 +120,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func postNotification(title: String, body: String) {
+        guard notificationCenterAvailable else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body

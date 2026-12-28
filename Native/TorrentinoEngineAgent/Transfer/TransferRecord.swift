@@ -208,6 +208,11 @@ public struct TransferTorrentStatus: Sendable, Equatable {
 public protocol TransferEngine: Sendable {
     var isStarted: Bool { get async }
     func start(configuration: EngineSettings?) async throws
+    func start(configuration: EngineSettings?, sessionState: Data?) async throws
+    func saveSessionState() async throws -> Data
+    func torrentTrackers(torrentID: String) async throws -> [TrackerEntry]
+    func torrentPeers(torrentID: String) async throws -> [PeerEntry]
+    func fileProgress(torrentID: String) async throws -> [Int64]
     /// Applies the effective system budget to native session policy. The
     /// default keeps lightweight test engines source-compatible; production
     /// bridges override it.
@@ -253,6 +258,26 @@ public protocol TransferEngine: Sendable {
 }
 
 public extension TransferEngine {
+    func start(configuration: EngineSettings?, sessionState: Data?) async throws {
+        try await start(configuration: configuration)
+    }
+
+    func saveSessionState() async throws -> Data {
+        throw EngineCoordinatorError.unsupportedOperation("session state")
+    }
+
+    func torrentTrackers(torrentID: String) async throws -> [TrackerEntry] {
+        []
+    }
+
+    func torrentPeers(torrentID: String) async throws -> [PeerEntry] {
+        []
+    }
+
+    func fileProgress(torrentID: String) async throws -> [Int64] {
+        []
+    }
+
     func requestResumeData(torrentID: String) async throws -> Data {
         throw EngineCoordinatorError.unsupportedOperation("resume data")
     }

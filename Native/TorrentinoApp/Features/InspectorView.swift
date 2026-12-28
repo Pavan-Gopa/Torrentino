@@ -15,8 +15,15 @@ struct InspectorView: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     @State private var selectedTab: InspectorTab = .general
+    @State private var activitySubTab: ActivitySubTab = .trackers
     @State private var trackers: [TrackerEntry] = []
+    @State private var peers: [PeerEntry] = []
     @State private var newTrackerURL = ""
+
+    enum ActivitySubTab: Hashable {
+        case trackers
+        case peers
+    }
 
     enum InspectorTab: Hashable, CaseIterable {
         case general
@@ -65,9 +72,10 @@ struct InspectorView: View {
             }
             .padding(16)
         }
-        .frame(width: 480, height: 420)
+        .frame(width: 540, height: 460)
         .task(id: torrent?.id) {
             await loadTrackers()
+            await loadPeers()
             loadLimitFields()
         }
         .transaction { transaction in
@@ -179,40 +187,65 @@ struct InspectorView: View {
     private var activityTab: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let torrent {
-                HStack(spacing: 24) {
-                    VStack(alignment: .leading) {
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(String(localized: "inspector.activity.down_rate"))
                             .font(.caption).foregroundStyle(.secondary)
-                        Text("\(byteRate(torrent.rates.downloadBytesPerSec))")
+                        Text(byteRate(torrent.rates.downloadBytesPerSec))
                             .font(.title3.weight(.medium))
+                            .monospacedDigit()
                     }
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(String(localized: "inspector.activity.up_rate"))
                             .font(.caption).foregroundStyle(.secondary)
-                        Text("\(byteRate(torrent.rates.uploadBytesPerSec))")
+                        Text(byteRate(torrent.rates.uploadBytesPerSec))
                             .font(.title3.weight(.medium))
+                            .monospacedDigit()
                     }
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(String(localized: "inspector.activity.peers"))
                             .font(.caption).foregroundStyle(.secondary)
-                        Text("\(torrent.peers.connected) / \(torrent.peers.total)")
+                        Text("\(torrent.peers.connected)")
                             .font(.title3.weight(.medium))
+                            .monospacedDigit()
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(String(localized: "inspector.activity.ratio"))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(ratioText(for: torrent))
+                            .font(.title3.weight(.medium))
+                            .monospacedDigit()
                     }
                 }
 
                 Divider()
 
                 HStack {
-                    Text(String(localized: "inspector.activity.trackers"))
-                        .font(.headline)
+                    Picker("", selection: $activitySubTab) {
+                        Text("\(String(localized: "inspector.activity.trackers")) (\(trackers.count))")
+                            .tag(ActivitySubTab.trackers)
+                        Text("\(String(localized: "inspector.activity.peers")) (\(peers.count))")
+                            .tag(ActivitySubTab.peers)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+
                     Spacer()
-                    Button(String(localized: "inspector.activity.reannounce")) {
-                        Task {
-                            await viewModel.reannounce(torrent.id)
-                            await loadTrackers()
+
+                    if activitySubTab == .trackers {
+                        Button(String(localized: "inspector.activity.reannounce")) {
+                            Task {
+                                await viewModel.reannounce(torrent.id)
+                                await loadTrackers()
+                            }
+                        }
+                        .accessibilityLabel(String(localized: "inspector.activity.reannounce.hint"))
+                    } else {
+                        Button(String(localized: "inspector.activity.refresh_peers")) {
+                            Task { await loadPeers() }
                         }
                     }
-                    .accessibilityLabel(String(localized: "inspector.activity.reannounce.hint"))
                 }
 
                 if let commandError = viewModel.commandError {
@@ -222,35 +255,97 @@ struct InspectorView: View {
                         .textSelection(.enabled)
                 }
 
-                List {
-                    ForEach(Array(trackers.enumerated()), id: \.offset) { _, tracker in
-                        HStack {
-                            Image(systemName: "network")
-                                .foregroundStyle(.secondary)
-                            Text(tracker.url)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(String(localized: "inspector.tracker.active"))
-                                .font(.caption)
-                                .foregroundStyle(.green)
-                            Button {
-                                removeTracker(tierIndex: tracker.tierIndex, urlIndex: tracker.urlIndex)
-                            } label: {
-                                Image(systemName: "minus.circle")
+                if activitySubTab == .trackers {
+                    List {
+                        ForEach(Array(trackers.enumerated()), id: \.offset) { _, tracker in
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(trackerStatusColor(tracker.status))
+                                    .frame(width: 7, height: 7)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(tracker.url)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    if let msg = tracker.message, !msg.isEmpty {
+                                        Text(msg)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer()
+                                if tracker.seeds > 0 || tracker.peers > 0 {
+                                    Text("S:\(tracker.seeds) P:\(tracker.peers)")
+                                        .font(.caption2)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(trackerStatusText(tracker.status))
+                                    .font(.caption)
+                                    .foregroundStyle(trackerStatusColor(tracker.status))
+                                Button {
+                                    removeTracker(tierIndex: tracker.tierIndex, urlIndex: tracker.urlIndex)
+                                } label: {
+                                    Image(systemName: "minus.circle")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(String(localized: "inspector.activity.remove_tracker"))
                             }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(String(localized: "inspector.activity.remove_tracker"))
                         }
                     }
-                }
 
-                HStack(spacing: 8) {
-                    TextField(String(localized: "inspector.activity.tracker_url"), text: $newTrackerURL)
-                        .textFieldStyle(.roundedBorder)
-                    Button(String(localized: "inspector.activity.add_tracker")) {
-                        addTracker()
+                    HStack(spacing: 8) {
+                        TextField(String(localized: "inspector.activity.tracker_url"), text: $newTrackerURL)
+                            .textFieldStyle(.roundedBorder)
+                        Button(String(localized: "inspector.activity.add_tracker")) {
+                            addTracker()
+                        }
+                        .disabled(newTrackerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                    .disabled(newTrackerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } else {
+                    if peers.isEmpty {
+                        Text(String(localized: "inspector.peers.empty"))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List(peers, id: \.peerID) { peer in
+                            HStack(spacing: 8) {
+                                Image(systemName: peer.isSeed ? "arrow.up.circle.fill" : "person.fill")
+                                    .foregroundStyle(peer.isSeed ? .green : .secondary)
+                                    .font(.caption)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("\(peer.ipAddress):\(peer.port)")
+                                        .font(.callout)
+                                        .monospacedDigit()
+                                        .lineLimit(1)
+                                    if let client = peer.clientName, !client.isEmpty {
+                                        Text(client)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer()
+                                Text("\(Int(peer.progress * 100))%")
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 38, alignment: .trailing)
+                                if peer.downloadBytesPerSec > 0 {
+                                    Text("↓ \(byteRate(peer.downloadBytesPerSec))")
+                                        .font(.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.blue)
+                                }
+                                if peer.uploadBytesPerSec > 0 {
+                                    Text("↑ \(byteRate(peer.uploadBytesPerSec))")
+                                        .font(.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.green)
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 Text(String(localized: "inspector.no_selection"))
@@ -267,15 +362,29 @@ struct InspectorView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(viewModel.files, id: \.relativePath) { entry in
-                    HStack {
-                        Image(systemName: entry.kind == .directory ? "folder" : "doc")
+                    HStack(spacing: 8) {
+                        Image(systemName: entry.kind == .directory ? "folder.fill" : "doc.fill")
                             .foregroundStyle(.secondary)
-                        Text(entry.relativePath)
+                        Text(entry.name)
                             .lineLimit(1)
+                            .truncationMode(.middle)
                         Spacer()
+                        if let fraction = entry.progressFraction {
+                            Text("\(Int(fraction * 100))%")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(fraction >= 1.0 ? .green : .secondary)
+                        }
                         Text(byteCount(entry.sizeBytes))
                             .font(.caption)
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        if entry.kind == .file {
+                            viewModel.openSelectedFile(entry)
+                        }
                     }
                 }
             }
@@ -284,8 +393,7 @@ struct InspectorView: View {
 
     @State private var maxDownKB: String = ""
     @State private var maxUpKB: String = ""
-    @State private var ratioLimit: String = ""
-    @State private var seedTimeSeconds: String = ""
+    @State private var sequentialDownload: Bool = false
 
     private var settingsTab: some View {
         Form {
@@ -295,20 +403,24 @@ struct InspectorView: View {
                         .textFieldStyle(.roundedBorder)
                     TextField(String(localized: "inspector.settings.max_up"), text: $maxUpKB)
                         .textFieldStyle(.roundedBorder)
-                    TextField(String(localized: "inspector.settings.ratio_limit"), text: $ratioLimit)
-                        .textFieldStyle(.roundedBorder)
-                    TextField(String(localized: "inspector.settings.seed_time"), text: $seedTimeSeconds)
-                        .textFieldStyle(.roundedBorder)
                     Text(String(localized: "inspector.settings.unlimited"))
                         .font(.caption)
                         .foregroundStyle(contrast == .increased ? .primary : .secondary)
+                }
+
+                Section(String(localized: "inspector.settings.download_mode")) {
+                    Toggle(String(localized: "inspector.settings.sequential_download"), isOn: $sequentialDownload)
+                    Text(String(localized: "inspector.settings.sequential_download.help"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section {
                     Button(String(localized: "inspector.settings.apply")) {
                         switch parsedLimits() {
                         case .success(let limits):
                             Task { await viewModel.setLimits(torrent.id, limits: limits) }
                         case .failure(let error):
-                            // Keep malformed text as a typed command error; it
-                            // must never become an implicit unlimited value.
                             viewModel.surfaceCommandError(
                                 EngineFault.invalidArgument(details: error.description, recordID: torrent.id),
                                 fallback: "limits.failed"
@@ -347,13 +459,12 @@ struct InspectorView: View {
         do {
             let down = try parseBandwidth(maxDownKB, field: "maxDownloadBytesPerSec")
             let up = try parseBandwidth(maxUpKB, field: "maxUploadBytesPerSec")
-            let ratio = try parseRatio(ratioLimit, field: "ratioLimit")
-            let seed = try parseSeed(seedTimeSeconds, field: "seedTimeSeconds")
             return .success(TransferLimits(
                 maxDownloadBytesPerSec: down,
                 maxUploadBytesPerSec: up,
-                ratioLimit: ratio,
-                seedTimeSeconds: seed
+                ratioLimit: nil,
+                seedTimeSeconds: nil,
+                sequentialDownload: sequentialDownload
             ))
         } catch let error as LimitInputError {
             return .failure(error)
@@ -375,30 +486,44 @@ struct InspectorView: View {
         return bytes
     }
 
-    private func parseRatio(_ raw: String, field: String) throws -> Double? {
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return nil }
-        guard let ratio = Double(value), ratio.isFinite, ratio >= 0 else {
-            throw LimitInputError.invalid(field: field)
-        }
-        return ratio
-    }
-
-    private func parseSeed(_ raw: String, field: String) throws -> Int64? {
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return nil }
-        guard let seconds = Int64(value), seconds >= 0 else {
-            throw LimitInputError.invalid(field: field)
-        }
-        return seconds
-    }
-
     private func loadLimitFields() {
         guard let torrent else { return }
-        maxDownKB = torrent.limits.maxDownloadBytesPerSec.map { String($0 / 1024) } ?? ""
-        maxUpKB = torrent.limits.maxUploadBytesPerSec.map { String($0 / 1024) } ?? ""
-        ratioLimit = torrent.limits.ratioLimit.map { String($0) } ?? ""
-        seedTimeSeconds = torrent.limits.seedTimeSeconds.map { String($0) } ?? ""
+        maxDownKB = torrent.limits.maxDownloadBytesPerSec.map { $0 > 0 ? String($0 / 1024) : "" } ?? ""
+        maxUpKB = torrent.limits.maxUploadBytesPerSec.map { $0 > 0 ? String($0 / 1024) : "" } ?? ""
+        sequentialDownload = torrent.limits.sequentialDownload ?? false
+    }
+
+    private func loadPeers() async {
+        guard let torrent else {
+            peers = []
+            return
+        }
+        peers = await viewModel.fetchPeers(for: torrent)
+    }
+
+    private func ratioText(for torrent: TorrentSnapshot) -> String {
+        let denom = max(torrent.progress.downloadedBytes, torrent.progress.totalBytes)
+        guard denom > 0 else { return "0.00" }
+        let ratio = Double(torrent.progress.uploadedBytes) / Double(denom)
+        return String(format: "%.2f", ratio)
+    }
+
+    private func trackerStatusText(_ status: TrackerStatus) -> String {
+        switch status {
+        case .working: return String(localized: "inspector.tracker.active")
+        case .updating: return String(localized: "inspector.tracker.updating")
+        case .notWorking: return String(localized: "inspector.tracker.error")
+        case .disabled: return String(localized: "inspector.tracker.disabled")
+        }
+    }
+
+    private func trackerStatusColor(_ status: TrackerStatus) -> Color {
+        switch status {
+        case .working: return .green
+        case .updating: return .orange
+        case .notWorking: return .red
+        case .disabled: return .secondary
+        }
     }
 
     private func loadTrackers() async {

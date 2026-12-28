@@ -70,6 +70,9 @@ public struct SessionConfigurationDTO: Codable, Sendable, Equatable {
     public let maxDownloadBytesPerSec: Int64
     public let maxUploadBytesPerSec: Int64
     public let proxy: SessionProxyDTO
+    public let announceToAllTrackers: Bool
+    public let performanceProfile: String
+    public let sessionState: Data?
 
     public init(
         listenPort: Int = 0,
@@ -89,7 +92,10 @@ public struct SessionConfigurationDTO: Codable, Sendable, Equatable {
         alertQueueSize: UInt32 = 8_000,
         maxDownloadBytesPerSec: Int64 = 0,
         maxUploadBytesPerSec: Int64 = 0,
-        proxy: SessionProxyDTO = SessionProxyDTO()
+        proxy: SessionProxyDTO = SessionProxyDTO(),
+        announceToAllTrackers: Bool = true,
+        performanceProfile: String = "balanced",
+        sessionState: Data? = nil
     ) {
         self.listenPort = listenPort
         self.downloadDir = downloadDir
@@ -109,6 +115,9 @@ public struct SessionConfigurationDTO: Codable, Sendable, Equatable {
         self.maxDownloadBytesPerSec = maxDownloadBytesPerSec
         self.maxUploadBytesPerSec = maxUploadBytesPerSec
         self.proxy = proxy
+        self.announceToAllTrackers = announceToAllTrackers
+        self.performanceProfile = performanceProfile
+        self.sessionState = sessionState
     }
 
     public init(from decoder: Decoder) throws {
@@ -132,6 +141,9 @@ public struct SessionConfigurationDTO: Codable, Sendable, Equatable {
         self.maxUploadBytesPerSec = try container.decodeIfPresent(Int64.self, forKey: .maxUploadBytesPerSec) ?? 0
         self.proxy = try container.decodeIfPresent(SessionProxyDTO.self, forKey: .proxy)
             ?? SessionProxyDTO()
+        self.announceToAllTrackers = try container.decodeIfPresent(Bool.self, forKey: .announceToAllTrackers) ?? true
+        self.performanceProfile = try container.decodeIfPresent(String.self, forKey: .performanceProfile) ?? "balanced"
+        self.sessionState = try container.decodeIfPresent(Data.self, forKey: .sessionState)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -153,6 +165,9 @@ public struct SessionConfigurationDTO: Codable, Sendable, Equatable {
         case maxDownloadBytesPerSec = "max-download-bytes-per-sec"
         case maxUploadBytesPerSec = "max-upload-bytes-per-sec"
         case proxy = "proxy"
+        case announceToAllTrackers = "announce-to-all-trackers"
+        case performanceProfile = "performance-profile"
+        case sessionState = "session-state"
     }
 }
 
@@ -179,6 +194,10 @@ public struct AddSpecificationDTO: Codable, Sendable, Equatable {
     /// WP23.D1 (ADR-023): initial per-file priority vector in metainfo order.
     /// Optional additive field; nil = default all normal.
     public let filePriorities: [UInt8]?
+    /// Optional bencoded fast-resume buffer persisted from a prior session.
+    public let resumeData: Data?
+    /// Optional sequential piece order flag.
+    public let sequentialDownload: Bool
 
     public init(
         torrentFile: Data? = nil,
@@ -189,7 +208,9 @@ public struct AddSpecificationDTO: Codable, Sendable, Equatable {
         enableDHT: Bool? = nil,
         enablePEX: Bool? = nil,
         enableLSD: Bool? = nil,
-        filePriorities: [UInt8]? = nil
+        filePriorities: [UInt8]? = nil,
+        resumeData: Data? = nil,
+        sequentialDownload: Bool = false
     ) {
         self.torrentFile = torrentFile
         self.magnetURI = magnetURI
@@ -200,6 +221,8 @@ public struct AddSpecificationDTO: Codable, Sendable, Equatable {
         self.enablePEX = enablePEX
         self.enableLSD = enableLSD
         self.filePriorities = filePriorities
+        self.resumeData = resumeData
+        self.sequentialDownload = sequentialDownload
     }
 
     enum CodingKeys: String, CodingKey {
@@ -212,6 +235,8 @@ public struct AddSpecificationDTO: Codable, Sendable, Equatable {
         case enablePEX = "enable-pex"
         case enableLSD = "enable-lsd"
         case filePriorities = "file-priorities"
+        case resumeData = "resume-data"
+        case sequentialDownload = "sequential-download"
     }
 }
 
@@ -371,7 +396,8 @@ public struct EngineAlertDTO: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         kind = try container.decode(String.self, forKey: .kind)
-        torrentID = try container.decodeIfPresent(String.self, forKey: .torrentID)
+        let decodedTorrentID = try container.decodeIfPresent(String.self, forKey: .torrentID)
+        torrentID = decodedTorrentID?.isEmpty == true ? nil : decodedTorrentID
         progress = try container.decodeIfPresent(Double.self, forKey: .progress) ?? -1
         state = try container.decodeIfPresent(Int.self, forKey: .state) ?? -1
         error = try container.decodeIfPresent(String.self, forKey: .error)
@@ -430,6 +456,48 @@ public struct ResumeDataDTO: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case torrentID = "torrent-id"
         case resumeData = "resume-data"
+    }
+}
+
+/// Serialized libtorrent session state (DHT routing table).
+public struct SessionStateDTO: Codable, Sendable, Equatable {
+    public let sessionState: Data
+
+    enum CodingKeys: String, CodingKey {
+        case sessionState = "session-state"
+    }
+}
+
+/// Live tracker status row returned by the bridge (`TrackerStatusDTO`).
+public struct TrackerStatusBridgeDTO: Codable, Sendable, Equatable {
+    public let url: String
+    public let tier: Int
+    public let status: String
+    public let seeds: Int
+    public let peers: Int
+    public let message: String?
+}
+
+/// Live connected peer row returned by the bridge (`PeerInfoDTO`).
+public struct PeerInfoBridgeDTO: Codable, Sendable, Equatable {
+    public let peerID: String
+    public let ipAddress: String
+    public let port: UInt16
+    public let clientName: String?
+    public let downloadRate: Int64
+    public let uploadRate: Int64
+    public let progress: Double
+    public let isSeed: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case peerID = "peer-id"
+        case ipAddress = "ip-address"
+        case port = "port"
+        case clientName = "client-name"
+        case downloadRate = "download-rate"
+        case uploadRate = "upload-rate"
+        case progress = "progress"
+        case isSeed = "is-seed"
     }
 }
 

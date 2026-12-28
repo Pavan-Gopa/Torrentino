@@ -2093,6 +2093,164 @@ final class TorrentinoAppTests: TestProfileCase {
         XCTAssertEqual(AgentServiceRegistration.registrationAction(status: .requiresApproval, forceRebind: false), .register)
         XCTAssertEqual(AgentServiceRegistration.registrationAction(status: .requiresApproval, forceRebind: true), .register)
     }
+
+    // MARK: - UX, Status Bar, Settings Tuning & Compact Mode Regressions
+
+    @MainActor
+    func testStatusBarCountsMatchSidebarFiltersWithoutDoubleCountingPaused() {
+        let viewModel = TorrentListViewModel(client: EngineClient())
+        let pausedDownloading = TorrentSnapshot(
+            id: TorrentRecordID(rawValue: UUID()),
+            contentIdentity: ContentIdentity(infoHashV1: Data([0x01]), infoHashV2: nil),
+            displayName: "Paused Download",
+            desiredState: .paused,
+            activity: .downloading,
+            health: .healthy,
+            progress: TransferProgress(fraction: 0.4, totalBytes: 1_000, downloadedBytes: 400, uploadedBytes: 0),
+            rates: TransferRates(downloadBytesPerSec: 0, uploadBytesPerSec: 0),
+            peers: PeerSummary(connected: 0, halfOpen: 0, total: 0),
+            saveLocation: PersistedLocation(path: "/tmp"),
+            revision: 1
+        )
+        let pausedSeeding = TorrentSnapshot(
+            id: TorrentRecordID(rawValue: UUID()),
+            contentIdentity: ContentIdentity(infoHashV1: Data([0x02]), infoHashV2: nil),
+            displayName: "Paused Seed",
+            desiredState: .paused,
+            activity: .seeding,
+            health: .healthy,
+            progress: TransferProgress(fraction: 1.0, totalBytes: 1_000, downloadedBytes: 1_000, uploadedBytes: 500),
+            rates: TransferRates(downloadBytesPerSec: 0, uploadBytesPerSec: 0),
+            peers: PeerSummary(connected: 0, halfOpen: 0, total: 0),
+            saveLocation: PersistedLocation(path: "/tmp"),
+            revision: 2
+        )
+        let activeDownloading = TorrentSnapshot(
+            id: TorrentRecordID(rawValue: UUID()),
+            contentIdentity: ContentIdentity(infoHashV1: Data([0x03]), infoHashV2: nil),
+            displayName: "Active Download",
+            desiredState: .running,
+            activity: .downloading,
+            health: .healthy,
+            progress: TransferProgress(fraction: 0.2, totalBytes: 2_000, downloadedBytes: 400, uploadedBytes: 0),
+            rates: TransferRates(downloadBytesPerSec: 500, uploadBytesPerSec: 50),
+            peers: PeerSummary(connected: 5, halfOpen: 0, total: 10),
+            saveLocation: PersistedLocation(path: "/tmp"),
+            revision: 3
+        )
+        let activeSeeding = TorrentSnapshot(
+            id: TorrentRecordID(rawValue: UUID()),
+            contentIdentity: ContentIdentity(infoHashV1: Data([0x04]), infoHashV2: nil),
+            displayName: "Active Seed",
+            desiredState: .running,
+            activity: .seeding,
+            health: .healthy,
+            progress: TransferProgress(fraction: 1.0, totalBytes: 2_000, downloadedBytes: 2_000, uploadedBytes: 1_000),
+            rates: TransferRates(downloadBytesPerSec: 0, uploadBytesPerSec: 200),
+            peers: PeerSummary(connected: 2, halfOpen: 0, total: 8),
+            saveLocation: PersistedLocation(path: "/tmp"),
+            revision: 4
+        )
+
+        viewModel.apply([
+            .torrentAdded(TorrentAddedEvent(snapshot: pausedDownloading, engineRevision: 1)),
+            .torrentAdded(TorrentAddedEvent(snapshot: pausedSeeding, engineRevision: 2)),
+            .torrentAdded(TorrentAddedEvent(snapshot: activeDownloading, engineRevision: 3)),
+            .torrentAdded(TorrentAddedEvent(snapshot: activeSeeding, engineRevision: 4)),
+        ])
+
+        XCTAssertEqual(viewModel.statusBar.total, 4)
+        XCTAssertEqual(viewModel.statusBar.downloading, 1)
+        XCTAssertEqual(viewModel.statusBar.seeding, 1)
+        XCTAssertEqual(viewModel.statusBar.paused, 2)
+        XCTAssertEqual(viewModel.statusBar.downloadBytesPerSec, 500)
+        XCTAssertEqual(viewModel.statusBar.uploadBytesPerSec, 250)
+        XCTAssertFalse(TorrentListFilter.downloading.matches(pausedDownloading))
+        XCTAssertFalse(TorrentListFilter.seeding.matches(pausedSeeding))
+        XCTAssertTrue(TorrentListFilter.paused.matches(pausedDownloading))
+        XCTAssertTrue(TorrentListFilter.paused.matches(pausedSeeding))
+    }
+
+    func testSettingsApplyFlowRoundTripsNewTransfersTuningFields() throws {
+        var input = SettingsApplyFlow.FormInput(
+            downloadDir: "/Users/Shared/Downloads",
+            maxDownKB: "0",
+            maxUpKB: "0",
+            listenPort: "51413",
+            dhtEnabled: true,
+            lsdEnabled: true,
+            upnpEnabled: true,
+            natPmpEnabled: true,
+            encryptionEnabled: true,
+            proxyKind: .none,
+            proxyHost: "",
+            proxyPort: "0",
+            proxyUsername: "",
+            proxyPassword: "",
+            maxActiveDownloads: "6",
+            maxActiveSeeds: "12",
+            maxConnections: "600",
+            announceToAllTrackers: false,
+            sequentialDownloadByDefault: true,
+            performanceProfile: .highSpeed
+        )
+        let built = SettingsApplyFlow.makeRequest(from: input, expectedRevision: 7)
+        guard case .success(let request) = built else {
+            XCTFail("Expected valid SettingsApplyFlow request, got \(built)")
+            return
+        }
+        XCTAssertEqual(request.candidate.maxActiveDownloads, 6)
+        XCTAssertEqual(request.candidate.maxActiveSeeds, 12)
+        XCTAssertEqual(request.candidate.maxConnections, 600)
+        XCTAssertEqual(request.candidate.announceToAllTrackers, false)
+        XCTAssertEqual(request.candidate.sequentialDownloadByDefault, true)
+        XCTAssertEqual(request.candidate.performanceProfile, .highSpeed)
+
+        // Out-of-range connection limit must fail validation cleanly.
+        input.maxConnections = "5"
+        let invalid = SettingsApplyFlow.makeRequest(from: input, expectedRevision: 7)
+        guard case .failure(.validation(let errors)) = invalid else {
+            XCTFail("Expected validation failure for maxConnections=5, got \(invalid)")
+            return
+        }
+        XCTAssertTrue(errors.contains { $0.field == "maxConnections" })
+    }
+
+    func testCompactModeAndRemovalRecoveryLocalizationKeysExistInCatalog() throws {
+        let catalogURL = try XCTUnwrap(Self.locateLocalizableCatalog())
+        let data = try Data(contentsOf: catalogURL)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let strings = try XCTUnwrap(json?["strings"] as? [String: Any])
+        for key in [
+            "menu.view.compact_mode",
+            "menu.view.files_pane",
+            "compact.enter",
+            "compact.expand_full",
+            "compact.float_on_top",
+            "torrents.files.open",
+            "torrents.files.open_folder",
+            "remove.reason.unavailable_root",
+            "remove.reason.not_empty",
+            "remove.reason.permission_denied",
+            "remove.reason.trash_failed",
+            "remove.reason.unsafe_symlink",
+            "remove.reason.file_changed",
+            "settings.transfers.performance_profile",
+            "settings.transfers.max_active_downloads",
+            "settings.transfers.sequential_default",
+            "inspector.peers.empty",
+            "inspector.settings.sequential_download",
+        ] {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any], "missing catalog key \(key)")
+            let locs = try XCTUnwrap(entry["localizations"] as? [String: Any])
+            for language in ["en", "ru"] {
+                let localization = try XCTUnwrap(locs[language] as? [String: Any], "missing \(language) for \(key)")
+                let unit = try XCTUnwrap(localization["stringUnit"] as? [String: Any])
+                let value = try XCTUnwrap(unit["value"] as? String)
+                XCTAssertFalse(value.isEmpty, "empty \(language) value for \(key)")
+            }
+        }
+    }
 }
 
 /// Test/measurement-only row generator (moved out of the app target when the

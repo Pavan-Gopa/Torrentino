@@ -139,7 +139,10 @@ public actor RedactedLogFileManager {
             let handle = try prepareCurrentFileHandle()
             try handle.seekToEnd()
             try handle.write(contentsOf: data)
-            try handle.synchronize()
+            let normalizedLevel = level.lowercased()
+            if normalizedLevel == "error" || normalizedLevel == "fault" {
+                try handle.synchronize()
+            }
             if Int64(try handle.offset()) >= maxFileSize {
                 rotateLogs()
             }
@@ -148,7 +151,9 @@ public actor RedactedLogFileManager {
         }
     }
 
-    public func flush() {}
+    public func flush() {
+        try? currentFileHandle?.synchronize()
+    }
 
     public func allLogFileURLs() -> [URL] {
         guard let files = try? fileManager.contentsOfDirectory(at: logDirectory, includingPropertiesForKeys: nil) else {
@@ -1192,7 +1197,13 @@ actor PersistenceStore {
                 upnpEnabled: settings.upnpEnabled,
                 natPmpEnabled: settings.natPmpEnabled,
                 encryptionEnabled: settings.encryptionEnabled,
-                proxy: Self.credentialFreeProxy(settings.proxy, withheld: false)
+                proxy: Self.credentialFreeProxy(settings.proxy, withheld: false),
+                maxActiveDownloads: settings.maxActiveDownloads,
+                maxActiveSeeds: settings.maxActiveSeeds,
+                maxConnections: settings.maxConnections,
+                announceToAllTrackers: settings.announceToAllTrackers,
+                sequentialDownloadByDefault: settings.sequentialDownloadByDefault,
+                performanceProfile: settings.performanceProfile
             )
         )
     }
@@ -1247,7 +1258,13 @@ actor PersistenceStore {
                 upnpEnabled: record.settings.upnpEnabled,
                 natPmpEnabled: record.settings.natPmpEnabled,
                 encryptionEnabled: record.settings.encryptionEnabled,
-                proxy: Self.credentialFreeProxy(record.settings.proxy, withheld: record.hasProxyPassword)
+                proxy: Self.credentialFreeProxy(record.settings.proxy, withheld: record.hasProxyPassword),
+                maxActiveDownloads: record.settings.maxActiveDownloads,
+                maxActiveSeeds: record.settings.maxActiveSeeds,
+                maxConnections: record.settings.maxConnections,
+                announceToAllTrackers: record.settings.announceToAllTrackers,
+                sequentialDownloadByDefault: record.settings.sequentialDownloadByDefault,
+                performanceProfile: record.settings.performanceProfile
             )
         } else {
             // Legacy/damaged rows are sanitized in memory AND rewritten at
@@ -1294,7 +1311,13 @@ actor PersistenceStore {
                 proxy: Self.credentialFreeProxy(
                     legacy.proxy,
                     withheld: !(legacy.proxy.password ?? "").isEmpty
-                )
+                ),
+                maxActiveDownloads: legacy.maxActiveDownloads,
+                maxActiveSeeds: legacy.maxActiveSeeds,
+                maxConnections: legacy.maxConnections,
+                announceToAllTrackers: legacy.announceToAllTrackers,
+                sequentialDownloadByDefault: legacy.sequentialDownloadByDefault,
+                performanceProfile: legacy.performanceProfile
             )
             envelope = Self.atRestEnvelope(of: legacy)
         } else {

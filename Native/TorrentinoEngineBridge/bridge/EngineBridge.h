@@ -83,6 +83,12 @@ struct SessionConfiguration {
 	// call becomes a timeout Result, never a stuck actor.
 	std::uint32_t operation_timeout_ms = 10000;
 	std::uint32_t alert_queue_size = 8000;
+	// Modern engine tuning (additive defaults preserve WP-01 hermetic tests).
+	bool announce_to_all_trackers = true;
+	// "lowPower", "balanced", or "highSpeed".
+	std::string performance_profile = "balanced";
+	// Optional previously saved libtorrent session_params (DHT routing table).
+	std::vector<char> session_state;
 };
 
 struct TorrentLimits {
@@ -92,6 +98,7 @@ struct TorrentLimits {
 	std::optional<std::int64_t> max_upload_bytes_per_sec;
 	std::optional<double> ratio_limit;
 	std::optional<std::int64_t> seed_time_seconds;
+	std::optional<bool> sequential_download;
 };
 
 // Raw limits reported by the native handle. This libtorrent ABI reports 0 for
@@ -123,6 +130,10 @@ struct AddSpecification {
 	// and metainfo is present, prioritized at admission with the same exact
 	// read-back barrier as setFilePriorities.
 	std::vector<std::uint8_t> file_priorities;
+	// Optional bencoded fast-resume buffer from a prior session.
+	std::vector<char> resume_data;
+	// Optional sequential piece download (for media preview while downloading).
+	bool sequential_download = false;
 };
 
 // WP-25 (WP25.D1): specification for guarded promotion of a metadata-only handle.
@@ -242,6 +253,27 @@ struct RemovalResult {
 
 struct SessionStateDTO {
 	std::vector<char> session_state; // bencoded session_params buffer
+};
+
+struct TrackerStatusDTO {
+	std::string url;
+	int tier = 0;
+	// "working", "updating", "notWorking", or "disabled"
+	std::string status = "updating";
+	int seeds = 0;
+	int peers = 0;
+	std::string message;
+};
+
+struct PeerInfoDTO {
+	std::string peer_id;
+	std::string ip_address;
+	std::uint16_t port = 0;
+	std::string client_name;
+	std::int64_t download_rate = 0;
+	std::int64_t upload_rate = 0;
+	double progress = 0.0;
+	bool is_seed = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -376,6 +408,9 @@ public:
 	std::vector<EngineAlertDTO> drainAlerts(std::size_t max_count) noexcept;
 	Result<ResumeDataDTO> requestResumeData(const TorrentRecordID& id) noexcept;
 	Result<SessionStateDTO> saveSessionState() noexcept;
+	Result<std::vector<TrackerStatusDTO>> torrentTrackers(const TorrentRecordID& id) noexcept;
+	Result<std::vector<PeerInfoDTO>> torrentPeers(const TorrentRecordID& id) noexcept;
+	Result<std::vector<std::int64_t>> fileProgress(const TorrentRecordID& id) noexcept;
 	HealthDTO health() const noexcept;
 	// Re-bounds the operation deadline (deadline/cancellation control).
 	Result<void> setOperationTimeout(std::uint32_t millis) noexcept;

@@ -17,56 +17,18 @@ struct TorrentListView: View {
     @State private var selectedFilter: TorrentListFilter? = .all
     @State private var sortOrder = [KeyPathComparator(\TorrentSnapshot.displayName)]
     @AppStorage(FilesPaneSizing.persistenceKey) private var persistedFilesPaneHeight = 0.0
+    @AppStorage(TorrentinoWindowPreferences.filesPaneVisibleKey) private var showFilesPane = true
+    @AppStorage(TorrentinoWindowPreferences.compactModeKey) private var compactMode = false
+    @AppStorage(TorrentinoWindowPreferences.compactFloatOnTopKey) private var compactFloatOnTop = false
     @State private var removalConfirmation = TorrentRemovalConfirmationRouter()
+    @State private var compactExpandedTorrentID: TorrentRecordID?
 
     var body: some View {
-        NavigationSplitView {
-            filterSidebar
-                .navigationSplitViewColumnWidth(min: 140, ideal: 180, max: 240)
-        } detail: {
-            GeometryReader { geometry in
-                ZStack {
-                    filesSplitView(availableHeight: geometry.size.height)
-                }
-                .contentShape(Rectangle())
-                .onDrop(of: [.fileURL, .url, .item, .data, .plainText], isTargeted: nil) { providers in
-                    handleDrop(providers)
-                }
-            }
-            .searchable(text: $viewModel.searchText, prompt: String(localized: "torrents.search.prompt"))
-            .background(SearchFieldFocusBridge(request: viewModel.searchFocusRequest))
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
-                        viewModel.showAddSheet = true
-                    } label: {
-                        Label(String(localized: "torrents.add"), systemImage: "plus")
-                    }
-                    .help(String(localized: "torrents.add.help"))
-                    .accessibilityLabel(String(localized: "torrents.add"))
-                    Button {
-                        viewModel.showCreateSheet = true
-                    } label: {
-                        Label(String(localized: "torrents.create"), systemImage: "doc.badge.plus")
-                    }
-                    .help(String(localized: "torrents.create.help"))
-                    .accessibilityLabel(String(localized: "torrents.create"))
-
-                    Button {
-                        viewModel.toggleInspector()
-                    } label: {
-                        Label(String(localized: "menu.torrent.inspector"), systemImage: "info.circle")
-                    }
-                    .help(String(localized: "menu.torrent.inspector"))
-                    .accessibilityLabel(String(localized: "menu.torrent.inspector"))
-
-                    Button {
-                        viewModel.restartEngineSafely()
-                    } label: {
-                        Label(String(localized: "recovery.restart_engine"), systemImage: "arrow.clockwise.circle")
-                    }
-                    .help(String(localized: "recovery.restart_engine.help"))
-                }
+        Group {
+            if compactMode {
+                compactBody
+            } else {
+                fullBody
             }
         }
         .navigationTitle("Torrentino")
@@ -100,18 +62,287 @@ struct TorrentListView: View {
         .onChange(of: viewModel.searchFocusRequest) { _ in
             SearchFieldFocusBridge.focusFirstResponder()
         }
-        .onChange(of: viewModel.showAddSheet) { isPresented in
-            if !isPresented { viewModel.focusSearch() }
-        }
-        .onChange(of: viewModel.connectionGeneration) { _ in
-            // Reconnect tears down the AppKit responder chain; request the
-            // same explicit first-responder restoration used by Cmd+F.
-            viewModel.focusSearch()
-        }
         .transaction { transaction in
             if reduceMotion { transaction.animation = nil }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: viewModel.torrents)
+    }
+
+    private var fullBody: some View {
+        NavigationSplitView {
+            filterSidebar
+                .navigationSplitViewColumnWidth(min: 145, ideal: 180, max: 240)
+        } detail: {
+            GeometryReader { geometry in
+                ZStack {
+                    if showFilesPane {
+                        filesSplitView(availableHeight: geometry.size.height)
+                    } else {
+                        transferTable
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onDrop(of: [.fileURL, .url, .item, .data, .plainText], isTargeted: nil) { providers in
+                    handleDrop(providers)
+                }
+            }
+            .searchable(text: $viewModel.searchText, prompt: String(localized: "torrents.search.prompt"))
+            .background(SearchFieldFocusBridge(request: viewModel.searchFocusRequest))
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        viewModel.showAddSheet = true
+                    } label: {
+                        Label(String(localized: "torrents.add"), systemImage: "plus")
+                    }
+                    .help(String(localized: "torrents.add.help"))
+                    .accessibilityLabel(String(localized: "torrents.add"))
+
+                    Button {
+                        viewModel.showCreateSheet = true
+                    } label: {
+                        Label(String(localized: "torrents.create"), systemImage: "doc.badge.plus")
+                    }
+                    .help(String(localized: "torrents.create.help"))
+                    .accessibilityLabel(String(localized: "torrents.create"))
+
+                    if viewModel.canPauseSelected {
+                        Button {
+                            viewModel.pauseSelected()
+                        } label: {
+                            Label(String(localized: "torrents.action.pause"), systemImage: "pause.fill")
+                        }
+                        .help(String(localized: "torrents.action.pause"))
+                    } else {
+                        Button {
+                            viewModel.resumeSelected()
+                        } label: {
+                            Label(String(localized: "torrents.action.resume"), systemImage: "play.fill")
+                        }
+                        .disabled(!viewModel.canResumeSelected)
+                        .help(String(localized: "torrents.action.resume"))
+                    }
+
+                    Button {
+                        viewModel.revealSelected()
+                    } label: {
+                        Label(String(localized: "menu.torrent.reveal"), systemImage: "folder")
+                    }
+                    .disabled(viewModel.selectedTorrent == nil)
+                    .help(String(localized: "menu.torrent.reveal"))
+
+                    Button {
+                        viewModel.toggleInspector()
+                    } label: {
+                        Label(String(localized: "menu.torrent.inspector"), systemImage: "info.circle")
+                    }
+                    .disabled(viewModel.selectedTorrent == nil)
+                    .help(String(localized: "menu.torrent.inspector"))
+                    .accessibilityLabel(String(localized: "menu.torrent.inspector"))
+
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                            showFilesPane.toggle()
+                        }
+                    } label: {
+                        Label(
+                            String(localized: "menu.view.files_pane"),
+                            systemImage: showFilesPane ? "rectangle.bottomhalf.inset.filled" : "rectangle.bottomhalf.filled"
+                        )
+                    }
+                    .help(String(localized: "menu.view.files_pane"))
+
+                    Button {
+                        compactMode = true
+                    } label: {
+                        Label(String(localized: "compact.enter"), systemImage: "rectangle.compress.vertical")
+                    }
+                    .help(String(localized: "compact.enter"))
+                }
+            }
+        }
+    }
+
+    // MARK: - Compact Mode
+
+    private var compactBody: some View {
+        VStack(spacing: 0) {
+            compactHeader
+            Divider()
+            if filteredTorrents.isEmpty {
+                emptyState
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(filteredTorrents) { torrent in
+                            CompactTorrentCard(
+                                torrent: torrent,
+                                isSelected: viewModel.selection.contains(torrent.id),
+                                isFilesExpanded: compactExpandedTorrentID == torrent.id,
+                                files: compactExpandedTorrentID == torrent.id ? viewModel.files : [],
+                                filesLoading: compactExpandedTorrentID == torrent.id && viewModel.filesLoading,
+                                directoryStack: compactExpandedTorrentID == torrent.id ? viewModel.directoryStack : [],
+                                onSelect: {
+                                    viewModel.select(torrent.id)
+                                    if compactExpandedTorrentID == torrent.id {
+                                        compactExpandedTorrentID = nil
+                                    } else {
+                                        compactExpandedTorrentID = torrent.id
+                                    }
+                                },
+                                onDoubleClick: {
+                                    viewModel.revealTorrentFolder(torrent)
+                                },
+                                onPauseResume: {
+                                    if torrent.desiredState == .paused {
+                                        viewModel.resumeIDs([torrent.id])
+                                    } else {
+                                        viewModel.pauseIDs([torrent.id])
+                                    }
+                                },
+                                onReveal: {
+                                    viewModel.revealTorrentFolder(torrent)
+                                },
+                                onToggleSequential: {
+                                    Task { await viewModel.toggleSequentialDownload(torrent) }
+                                },
+                                onRecheck: {
+                                    Task { await viewModel.requestRecheck(torrent.id) }
+                                },
+                                onMoveStorage: {
+                                    pickDestinationAndMove(for: torrent.id)
+                                },
+                                onInspector: {
+                                    viewModel.select(torrent.id)
+                                    viewModel.toggleInspector()
+                                },
+                                onRemove: {
+                                    viewModel.removeIDs([torrent.id], deleteFiles: false)
+                                },
+                                onRemoveAndDelete: {
+                                    requestDeleteFilesConfirmation(for: [torrent.id])
+                                },
+                                onEnterDirectory: { viewModel.enterDirectory($0) },
+                                onUpDirectory: { viewModel.goUpDirectory() },
+                                onToggleFile: { path, priority in
+                                    Task { await viewModel.setSelection(path, priority: priority) }
+                                },
+                                onOpenFile: { viewModel.openSelectedFile($0) },
+                                onRevealFile: { viewModel.revealFileInFinder($0) },
+                                onSelectAllFiles: { Task { await viewModel.selectAllFiles() } },
+                                onDeselectAllFiles: { Task { await viewModel.deselectAllFiles() } }
+                            )
+                        }
+                    }
+                    .padding(10)
+                }
+                .background(Color(nsColor: .textBackgroundColor))
+            }
+        }
+        .contentShape(Rectangle())
+        .onDrop(of: [.fileURL, .url, .item, .data, .plainText], isTargeted: nil) { providers in
+            handleDrop(providers)
+        }
+        .background(SearchFieldFocusBridge(request: viewModel.searchFocusRequest))
+    }
+
+    private var compactHeader: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField(String(localized: "torrents.search.prompt"), text: $viewModel.searchText)
+                        .textFieldStyle(.plain)
+                        .font(.callout)
+                    if !viewModel.searchText.isEmpty {
+                        Button {
+                            viewModel.searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+
+                Button {
+                    viewModel.showAddSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(String(localized: "torrents.add.help"))
+
+                Button {
+                    compactFloatOnTop.toggle()
+                } label: {
+                    Image(systemName: compactFloatOnTop ? "pin.fill" : "pin")
+                        .foregroundStyle(compactFloatOnTop ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(String(localized: "compact.float_on_top"))
+
+                Button {
+                    compactMode = false
+                } label: {
+                    Image(systemName: "rectangle.expand.vertical")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(String(localized: "compact.expand_full"))
+            }
+
+            HStack(spacing: 6) {
+                ForEach(TorrentListFilter.allCases, id: \.self) { filter in
+                    let isActive = (selectedFilter ?? .all) == filter
+                    let count = viewModel.statusBar.count(matching: filter)
+                    Button {
+                        selectedFilter = filter
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(filter.title)
+                                .font(.caption.weight(isActive ? .semibold : .regular))
+                            if count > 0 {
+                                Text("\(count)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(isActive ? .primary : .secondary)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            isActive ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.1),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(isActive ? Color.accentColor : .primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func pickDestinationAndMove(for recordID: TorrentRecordID) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            Task { await viewModel.moveStorage(recordID, to: url.path) }
+        }
     }
 
     private var deleteFilesConfirmationPresented: Binding<Bool> {
@@ -214,63 +445,67 @@ struct TorrentListView: View {
         Table(filteredTorrents, selection: $viewModel.selection, sortOrder: $sortOrder) {
             TableColumn(String(localized: "torrents.col.name"), value: \.displayName) { torrent in
                 TorrentRowNameView(torrent: torrent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        viewModel.revealTorrentFolder(torrent)
-                    }
                     .accessibilityLabel("\(String(localized: "torrents.accessibility.torrent")): \(torrent.displayName)")
             }
-            .width(min: 100, ideal: 240)
+            .width(min: 200, ideal: 340)
 
             TableColumn(String(localized: "torrents.col.state"), value: \.stateSortKey) { torrent in
                 Text(Self.stateText(for: torrent))
-                    .foregroundStyle(torrent.desiredState == .paused ? .secondary : .primary)
+                    .font(.callout)
+                    .foregroundStyle(Self.stateColor(for: torrent))
             }
-            .width(min: 65, ideal: 90)
+            .width(min: 80, ideal: 100)
 
             TableColumn(String(localized: "torrents.col.progress"), value: \.progress.fraction) { torrent in
-                ProgressView(value: torrent.progress.fraction)
-                    .progressViewStyle(.linear)
-                    .frame(maxWidth: 160)
+                HStack(spacing: 6) {
+                    ProgressView(value: min(1, max(0, torrent.progress.fraction)))
+                        .progressViewStyle(.linear)
+                        .tint(Self.progressTint(for: torrent))
+                    Text("\(Int(min(1, max(0, torrent.progress.fraction)) * 100))%")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, alignment: .trailing)
+                }
             }
-            .width(min: 60, ideal: 120)
+            .width(min: 112, ideal: 144)
 
             TableColumn(String(localized: "torrents.col.down"), value: \.rates.downloadBytesPerSec) { torrent in
-                Text(Self.byteRate(torrent.rates.downloadBytesPerSec))
+                Text(Self.compactByteRate(torrent.rates.downloadBytesPerSec))
+                    .monospacedDigit()
+                    .foregroundStyle(torrent.rates.downloadBytesPerSec > 0 ? .blue : .secondary)
             }
-            .width(min: 55, ideal: 75)
+            .width(min: 76, ideal: 92)
 
             TableColumn(String(localized: "torrents.col.up"), value: \.rates.uploadBytesPerSec) { torrent in
-                Text(Self.byteRate(torrent.rates.uploadBytesPerSec))
+                Text(Self.compactByteRate(torrent.rates.uploadBytesPerSec))
+                    .monospacedDigit()
+                    .foregroundStyle(torrent.rates.uploadBytesPerSec > 0 ? .green : .secondary)
             }
-            .width(min: 55, ideal: 75)
+            .width(min: 76, ideal: 92)
 
             TableColumn(String(localized: "torrents.col.size"), value: \.progress.totalBytes) { torrent in
-                Text(TorrentListRowProjection(torrent: torrent).downloadedAmountText)
+                Text(Self.compactSizeText(for: torrent))
                     .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
-            .width(min: 120, ideal: 160)
+            .width(min: 120, ideal: 162)
 
             TableColumn(String(localized: "torrents.col.eta")) { torrent in
                 Text(TorrentListRowProjection(torrent: torrent).etaText)
                     .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
-            .width(min: 55, ideal: 85)
-        }
-        .onTapGesture(count: 2) {
-            if let torrent = viewModel.selectedTorrent {
-                viewModel.revealTorrentFolder(torrent)
-            }
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(
-                    contrast == .increased ? Color.primary : Color.secondary.opacity(0.25),
-                    lineWidth: contrast == .increased ? 2 : 1
-                )
+            .width(min: 60, ideal: 78)
         }
         .contextMenu(forSelectionType: TorrentRecordID.self) { ids in
             let targetIDs = ids.isEmpty ? viewModel.selection : ids
+            let singleTorrent = targetIDs.count == 1
+                ? viewModel.torrents.first { $0.id == targetIDs.first }
+                : viewModel.selectedTorrent
+
             Button(String(localized: "torrents.action.pause")) {
                 viewModel.pauseIDs(targetIDs)
             }
@@ -280,6 +515,49 @@ struct TorrentListView: View {
                 viewModel.resumeIDs(targetIDs)
             }
             .disabled(!viewModel.canResume(targetIDs))
+
+            if let singleTorrent {
+                Button {
+                    Task { await viewModel.toggleSequentialDownload(singleTorrent) }
+                } label: {
+                    if singleTorrent.limits.sequentialDownload == true {
+                        Label(String(localized: "torrents.action.sequential"), systemImage: "checkmark")
+                    } else {
+                        Text(String(localized: "torrents.action.sequential"))
+                    }
+                }
+            }
+
+            Divider()
+
+            if let singleTorrent {
+                Button(String(localized: "torrents.action.recheck")) {
+                    Task { await viewModel.requestRecheck(singleTorrent.id) }
+                }
+
+                Button(String(localized: "torrents.action.move_storage")) {
+                    pickDestinationAndMove(for: singleTorrent.id)
+                }
+            }
+
+            Button(String(localized: "menu.torrent.reveal")) {
+                if let firstID = targetIDs.first {
+                    viewModel.revealTorrent(id: firstID)
+                } else {
+                    viewModel.revealSelected()
+                }
+            }
+            .disabled(targetIDs.isEmpty && viewModel.selectedTorrent == nil)
+
+            Button(String(localized: "menu.torrent.inspector")) {
+                if let firstID = targetIDs.first, !viewModel.selection.contains(firstID) {
+                    viewModel.select(firstID)
+                }
+                viewModel.toggleInspector()
+            }
+
+            Divider()
+
             Button(String(localized: "torrents.action.remove")) {
                 viewModel.removeIDs(targetIDs, deleteFiles: false)
             }
@@ -289,16 +567,11 @@ struct TorrentListView: View {
                 requestDeleteFilesConfirmation(for: targetIDs)
             }
             .disabled(targetIDs.isEmpty)
-
-            Divider()
-
-            Button(String(localized: "menu.torrent.reveal")) {
-                viewModel.revealSelected()
-            }
-            .disabled(viewModel.selectedTorrent == nil)
-
-            Button(String(localized: "menu.torrent.inspector")) {
-                viewModel.toggleInspector()
+        } primaryAction: { ids in
+            if let firstID = ids.first {
+                viewModel.revealTorrent(id: firstID)
+            } else if let torrent = viewModel.selectedTorrent {
+                viewModel.revealTorrentFolder(torrent)
             }
         }
         .overlay {
@@ -359,6 +632,9 @@ struct TorrentListView: View {
                 },
                 onOpenFile: { entry in
                     viewModel.openSelectedFile(entry)
+                },
+                onRevealFile: { entry in
+                    viewModel.revealFileInFinder(entry)
                 }
             )
         }
@@ -383,6 +659,18 @@ struct TorrentListView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                } else if let selected = viewModel.selectedTorrent {
+                    Text(String(localized: "torrents.files.header"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Text(selected.displayName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 } else {
                     Text(String(localized: "torrents.files.header"))
                         .font(.caption.weight(.semibold))
@@ -426,10 +714,14 @@ struct TorrentListView: View {
                 ForEach(pending, id: \.token.rawValue) { summary in
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.triangle.2.circlepath")
+                            .foregroundStyle(.orange)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(String(localized: "remove.pending.title"))
+                            Text(summary.displayName.map { "\(String(localized: "remove.pending.title")): \($0)" }
+                                ?? String(localized: "remove.pending.title"))
                                 .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                             Text(String(localized: "remove.pending.detail"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -438,6 +730,11 @@ struct TorrentListView: View {
                         Button(String(localized: "remove.pending.resume")) {
                             viewModel.retryRemoval(summary)
                         }
+                        .controlSize(.small)
+                        Button(String(localized: "remove.action.remove_from_list")) {
+                            viewModel.removeRecordOnly(summary.recordID)
+                        }
+                        .controlSize(.small)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
@@ -449,9 +746,32 @@ struct TorrentListView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                             .accessibilityHidden(true)
-                        Text(Self.removalResultText(result))
-                            .font(.subheadline)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Self.removalResultText(result))
+                                .font(.subheadline.weight(.medium))
+                            if let reason = Self.removalFailureReason(result) {
+                                Text(reason)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
                         Spacer()
+                        Button(String(localized: "menu.torrent.reveal")) {
+                            viewModel.revealTorrent(id: result.recordID)
+                        }
+                        .controlSize(.small)
+                        Button(String(localized: "remove.action.remove_from_list")) {
+                            viewModel.removeRecordOnly(result.recordID)
+                        }
+                        .controlSize(.small)
+                        Button {
+                            viewModel.dismissRemovalResult()
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(String(localized: "common.close"))
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
@@ -461,6 +781,27 @@ struct TorrentListView: View {
             .padding(.horizontal, 12)
             .padding(.top, 6)
         )
+    }
+
+    /// Maps machine-readable failure codes into clear user guidance.
+    private static func removalFailureReason(_ result: RemovalBatchResult) -> String? {
+        guard let first = result.failedItems.first else { return nil }
+        switch first.code {
+        case "unavailable_root":
+            return String(localized: "remove.reason.unavailable_root")
+        case "not_empty":
+            return String(localized: "remove.reason.not_empty")
+        case "permission_denied":
+            return String(localized: "remove.reason.permission_denied")
+        case "trash_failed":
+            return String(localized: "remove.reason.trash_failed")
+        case "unsafe_symlink":
+            return String(localized: "remove.reason.unsafe_symlink")
+        case "size_mismatch", "identity_changed":
+            return String(localized: "remove.reason.file_changed")
+        default:
+            return nil
+        }
     }
 
     /// Stable, machine-readable outcome text for the recovery banner.
@@ -489,43 +830,66 @@ struct TorrentListView: View {
 
     private var statusBar: some View {
         let stats = viewModel.statusBar
-        return HStack(spacing: 14) {
-            Text(Self.versionLabel())
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Divider()
-                .frame(height: 12)
-            Label {
-                Text("\(stats.downloading + stats.seeding)")
-            } icon: {
-                Image(systemName: "arrow.down.circle")
+        return HStack(spacing: 12) {
+            if !compactMode {
+                Text(Self.versionLabel())
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Divider()
+                    .frame(height: 12)
             }
-            .help(String(localized: "torrents.status.active"))
-            Text(Self.byteRate(stats.downloadBytesPerSec))
-                .monospacedDigit()
-            Label {
-                Text("\(stats.paused)")
-            } icon: {
-                Image(systemName: "pause.circle")
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.down")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(stats.downloadBytesPerSec > 0 ? .blue : .secondary)
+                Text(Self.statusByteRate(stats.downloadBytesPerSec))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(stats.downloadBytesPerSec > 0 ? .primary : .secondary)
             }
-            .help(String(localized: "torrents.status.paused"))
-            Text(Self.byteRate(stats.uploadBytesPerSec))
-                .monospacedDigit()
-            Spacer()
+            .help(String(localized: "torrents.col.down"))
+
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(stats.uploadBytesPerSec > 0 ? .green : .secondary)
+                Text(Self.statusByteRate(stats.uploadBytesPerSec))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(stats.uploadBytesPerSec > 0 ? .primary : .secondary)
+            }
+            .help(String(localized: "torrents.col.up"))
+
+            if !compactMode {
+                Divider()
+                    .frame(height: 12)
+                Label("\(stats.downloading + stats.seeding)", systemImage: "bolt.circle")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .help(String(localized: "torrents.status.active"))
+                Label("\(stats.paused)", systemImage: "pause.circle")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .help(String(localized: "torrents.status.paused"))
+            }
+
+            Spacer(minLength: 6)
+
             if let note = viewModel.commandError {
                 Text(note)
                     .font(.caption)
                     .foregroundStyle(.red)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             } else if let note = viewModel.connectionNote {
                 Text(note)
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            Text(String(localized: "torrents.status.total") + ": \(stats.total)")
-                .font(.caption)
+            Text("\(String(localized: "torrents.status.total")): \(stats.total)")
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
-        .font(.callout)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(.bar)
@@ -643,6 +1007,46 @@ struct TorrentListView: View {
 
     private static func byteRate(_ bytesPerSecond: Int64) -> String {
         byteFormatter.string(fromByteCount: bytesPerSecond) + "/s"
+    }
+
+    private static func compactByteRate(_ bytesPerSecond: Int64) -> String {
+        guard bytesPerSecond > 0 else { return "—" }
+        return byteFormatter.string(fromByteCount: bytesPerSecond) + "/s"
+    }
+
+    private static func statusByteRate(_ bytesPerSecond: Int64) -> String {
+        guard bytesPerSecond > 0 else { return "0 KB/s" }
+        return byteFormatter.string(fromByteCount: bytesPerSecond) + "/s"
+    }
+
+    private static func compactSizeText(for torrent: TorrentSnapshot) -> String {
+        let total = max(0, torrent.progress.totalBytes)
+        let downloaded = min(max(0, torrent.progress.downloadedBytes), total)
+        guard total > 0 else { return "—" }
+        if downloaded >= total {
+            return byteFormatter.string(fromByteCount: total)
+        }
+        return "\(byteFormatter.string(fromByteCount: downloaded)) / \(byteFormatter.string(fromByteCount: total))"
+    }
+
+    private static func stateColor(for torrent: TorrentSnapshot) -> Color {
+        if torrent.health != .healthy { return .orange }
+        if torrent.desiredState == .paused { return .secondary }
+        switch torrent.activity {
+        case .downloading: return .blue
+        case .seeding: return .green
+        case .checking, .fetchingMetadata, .moving: return .orange
+        case .queued: return .teal
+        case .pendingAdd, .removing, .idle: return .secondary
+        }
+    }
+
+    private static func progressTint(for torrent: TorrentSnapshot) -> Color {
+        if torrent.health != .healthy { return .orange }
+        if torrent.desiredState == .paused { return .secondary }
+        if torrent.activity == .seeding || torrent.progress.fraction >= 1.0 { return .green }
+        if torrent.activity == .checking || torrent.activity == .fetchingMetadata { return .orange }
+        return .accentColor
     }
 
     private static func stateText(for torrent: TorrentSnapshot) -> String {
@@ -783,6 +1187,9 @@ private struct FileRow: View {
     let onUp: () -> Void
     let onToggle: (String, FileSelectionPriority) -> Void
     let onOpenFile: (FileEntry) -> Void
+    let onRevealFile: (FileEntry) -> Void
+    @State private var isHovered = false
+
     private static let byteFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
@@ -798,19 +1205,81 @@ private struct FileRow: View {
             switch entry.kind {
             case .directory:
                 Image(systemName: "folder.fill")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
                 Text(entry.name)
                     .lineLimit(1)
-            case .file:
-                Image(systemName: "doc.fill")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text(entry.name)
-                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Spacer()
+                if isHovered {
+                    Button {
+                        onRevealFile(entry)
+                    } label: {
+                        Image(systemName: "folder")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(String(localized: "menu.torrent.reveal"))
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            case .file:
+                Image(systemName: Self.fileIcon(for: entry.name))
+                    .foregroundStyle(entry.selection == .skip ? .tertiary : .secondary)
+                    .accessibilityHidden(true)
+                Text(entry.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(entry.selection == .skip ? .secondary : .primary)
+                Spacer()
+                if isHovered {
+                    HStack(spacing: 6) {
+                        Button {
+                            onOpenFile(entry)
+                        } label: {
+                            Image(systemName: "arrow.up.forward.app")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(String(localized: "torrents.files.open"))
+                        .accessibilityLabel(String(localized: "torrents.files.open"))
+
+                        Button {
+                            onRevealFile(entry)
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(String(localized: "menu.torrent.reveal"))
+                        .accessibilityLabel(String(localized: "menu.torrent.reveal"))
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                if entry.selection == .skip {
+                    Text(String(localized: "torrents.files.skipped"))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                } else if let fraction = entry.progressFraction {
+                    if fraction >= 1.0 {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    } else {
+                        HStack(spacing: 4) {
+                            ProgressView(value: fraction)
+                                .progressViewStyle(.linear)
+                                .frame(width: 44)
+                            Text("\(Int(fraction * 100))%")
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, alignment: .trailing)
+                        }
+                    }
+                }
                 Text(Self.byteCount(entry.sizeBytes))
                     .font(.callout)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                 Toggle("", isOn: Binding(
                     get: { entry.selection != .skip },
@@ -821,13 +1290,69 @@ private struct FileRow: View {
                 .toggleStyle(.checkbox)
             }
         }
+        .padding(.vertical, 2)
+        .padding(.horizontal, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 5)
+                .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
+        )
         .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovered = hovering
+        }
         .onTapGesture(count: 2) {
             if entry.kind == .directory {
                 onEnter(entry.name)
             } else {
                 onOpenFile(entry)
             }
+        }
+        .contextMenu {
+            if entry.kind == .directory {
+                Button(String(localized: "torrents.files.open_folder")) {
+                    onEnter(entry.name)
+                }
+                Button(String(localized: "menu.torrent.reveal")) {
+                    onRevealFile(entry)
+                }
+            } else {
+                Button(String(localized: "torrents.files.open")) {
+                    onOpenFile(entry)
+                }
+                Button(String(localized: "menu.torrent.reveal")) {
+                    onRevealFile(entry)
+                }
+                Divider()
+                if entry.selection == .skip {
+                    Button(String(localized: "torrents.files.download")) {
+                        onToggle(entry.relativePath, .normal)
+                    }
+                } else {
+                    Button(String(localized: "torrents.files.skip")) {
+                        onToggle(entry.relativePath, .skip)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func fileIcon(for name: String) -> String {
+        let ext = (name as NSString).pathExtension.lowercased()
+        switch ext {
+        case "mkv", "mp4", "mov", "avi", "m4v", "webm", "ts":
+            return "film"
+        case "flac", "mp3", "m4a", "wav", "aac", "ogg", "opus", "alac":
+            return "music.note"
+        case "srt", "ass", "ssa", "vtt", "sub":
+            return "captions.bubble"
+        case "jpg", "jpeg", "png", "webp", "gif", "heic":
+            return "photo"
+        case "zip", "rar", "7z", "tar", "gz", "dmg", "iso":
+            return "archivebox"
+        case "pdf", "epub", "txt", "nfo", "md":
+            return "doc.text"
+        default:
+            return "doc.fill"
         }
     }
 }
@@ -836,15 +1361,363 @@ private struct TorrentRowNameView: View {
     let torrent: TorrentSnapshot
 
     var body: some View {
-        HStack(spacing: 8) {
-            if torrent.health != .healthy {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityHidden(true)
-            }
+        HStack(spacing: 7) {
+            statusIcon
+                .font(.caption)
+                .frame(width: 14)
+                .accessibilityHidden(true)
             Text(torrent.displayName)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            if torrent.limits.sequentialDownload == true {
+                Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                    .font(.caption2)
+                    .foregroundStyle(.teal)
+                    .help(String(localized: "torrents.action.sequential"))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusIcon: some View {
+        if torrent.health != .healthy {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+        } else if torrent.desiredState == .paused {
+            Image(systemName: "pause.circle.fill")
+                .foregroundStyle(.secondary)
+        } else {
+            switch torrent.activity {
+            case .downloading:
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(.blue)
+            case .seeding:
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            case .queued:
+                Image(systemName: "clock.fill")
+                    .foregroundStyle(.teal)
+            case .checking, .fetchingMetadata, .moving:
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .foregroundStyle(.orange)
+            default:
+                Image(systemName: "circle")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: - Compact Mode Card & Window Geometry Bridge
+
+private struct CompactTorrentCard: View {
+    let torrent: TorrentSnapshot
+    let isSelected: Bool
+    let isFilesExpanded: Bool
+    let files: [FileEntry]
+    let filesLoading: Bool
+    let directoryStack: [String]
+    let onSelect: () -> Void
+    let onDoubleClick: () -> Void
+    let onPauseResume: () -> Void
+    let onReveal: () -> Void
+    let onToggleSequential: () -> Void
+    let onRecheck: () -> Void
+    let onMoveStorage: () -> Void
+    let onInspector: () -> Void
+    let onRemove: () -> Void
+    let onRemoveAndDelete: () -> Void
+    let onEnterDirectory: (String) -> Void
+    let onUpDirectory: () -> Void
+    let onToggleFile: (String, FileSelectionPriority) -> Void
+    let onOpenFile: (FileEntry) -> Void
+    let onRevealFile: (FileEntry) -> Void
+    let onSelectAllFiles: () -> Void
+    let onDeselectAllFiles: () -> Void
+
+    @State private var isHovered = false
+
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    TorrentRowNameView(torrent: torrent)
+                        .font(.callout.weight(.medium))
+                    Spacer(minLength: 4)
+                    HStack(spacing: 4) {
+                        Button(action: onPauseResume) {
+                            Image(systemName: torrent.desiredState == .paused ? "play.fill" : "pause.fill")
+                                .font(.caption)
+                                .frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(String(localized: torrent.desiredState == .paused ? "torrents.action.resume" : "torrents.action.pause"))
+
+                        Button(action: onReveal) {
+                            Image(systemName: "folder")
+                                .font(.caption)
+                                .frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(String(localized: "menu.torrent.reveal"))
+
+                        Image(systemName: isFilesExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 22)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+
+                ProgressView(value: min(1, max(0, torrent.progress.fraction)))
+                    .progressViewStyle(.linear)
+                    .tint(progressTint)
+                    .controlSize(.small)
+
+                HStack(spacing: 6) {
+                    Text(telemetryLine)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Text("\(Int(min(1, max(0, torrent.progress.fraction)) * 100))%")
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(progressTint)
+                }
+            }
+            .padding(10)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                onDoubleClick()
+            }
+            .onTapGesture(count: 1) {
+                onSelect()
+            }
+
+            if isFilesExpanded {
+                Divider()
+                compactFilesDrawer
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isSelected || isHovered
+                    ? Color(nsColor: .controlBackgroundColor)
+                    : Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(
+                    isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08),
+                    lineWidth: 1
+                )
+        )
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button(String(localized: torrent.desiredState == .paused ? "torrents.action.resume" : "torrents.action.pause")) {
+                onPauseResume()
+            }
+            Button {
+                onToggleSequential()
+            } label: {
+                if torrent.limits.sequentialDownload == true {
+                    Label(String(localized: "torrents.action.sequential"), systemImage: "checkmark")
+                } else {
+                    Text(String(localized: "torrents.action.sequential"))
+                }
+            }
+            Divider()
+            Button(String(localized: "torrents.action.recheck"), action: onRecheck)
+            Button(String(localized: "torrents.action.move_storage"), action: onMoveStorage)
+            Button(String(localized: "menu.torrent.reveal"), action: onReveal)
+            Button(String(localized: "menu.torrent.inspector"), action: onInspector)
+            Divider()
+            Button(String(localized: "torrents.action.remove"), action: onRemove)
+            Button(String(localized: "torrents.action.remove_and_delete_files"), role: .destructive, action: onRemoveAndDelete)
+        }
+    }
+
+    private var compactFilesDrawer: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                if !directoryStack.isEmpty {
+                    Button(action: onUpDirectory) {
+                        Label(String(localized: "torrents.files.up"), systemImage: "arrow.up")
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    Text(directoryStack.joined(separator: " / "))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    Text(String(localized: "torrents.files.header"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(String(localized: "torrents.files.select_all"), action: onSelectAllFiles)
+                    .buttonStyle(.borderless)
+                    .font(.caption2)
+                Button(String(localized: "torrents.files.deselect_all"), action: onDeselectAllFiles)
+                    .buttonStyle(.borderless)
+                    .font(.caption2)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+
+            if filesLoading && files.isEmpty {
+                HStack {
+                    Spacer()
+                    ProgressView()
+                        .controlSize(.small)
+                    Spacer()
+                }
+                .padding(.vertical, 10)
+            } else if files.isEmpty {
+                Text(String(localized: "torrents.files.empty"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(files, id: \.relativePath) { entry in
+                            FileRow(
+                                entry: entry,
+                                directoryStack: directoryStack,
+                                onEnter: onEnterDirectory,
+                                onUp: onUpDirectory,
+                                onToggle: onToggleFile,
+                                onOpenFile: onOpenFile,
+                                onRevealFile: onRevealFile
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 6)
+                }
+                .frame(maxHeight: 190)
+            }
+        }
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
+    }
+
+    private var progressTint: Color {
+        if torrent.health != .healthy { return .orange }
+        if torrent.desiredState == .paused { return .secondary }
+        if torrent.activity == .seeding || torrent.progress.fraction >= 1.0 { return .green }
+        if torrent.activity == .checking || torrent.activity == .fetchingMetadata { return .orange }
+        return .accentColor
+    }
+
+    private var telemetryLine: String {
+        var parts: [String] = []
+        let total = max(0, torrent.progress.totalBytes)
+        let downloaded = min(max(0, torrent.progress.downloadedBytes), total)
+        if total > 0 {
+            if downloaded >= total {
+                parts.append(Self.byteFormatter.string(fromByteCount: total))
+            } else {
+                parts.append("\(Self.byteFormatter.string(fromByteCount: downloaded)) / \(Self.byteFormatter.string(fromByteCount: total))")
+            }
+        }
+        if torrent.rates.downloadBytesPerSec > 0 {
+            parts.append("↓ \(Self.byteFormatter.string(fromByteCount: torrent.rates.downloadBytesPerSec))/s")
+        }
+        if torrent.rates.uploadBytesPerSec > 0 {
+            parts.append("↑ \(Self.byteFormatter.string(fromByteCount: torrent.rates.uploadBytesPerSec))/s")
+        }
+        let eta = TorrentListRowProjection(torrent: torrent).etaText
+        if eta != "—" {
+            parts.append(eta)
+        }
+        if parts.count <= 1 {
+            if torrent.desiredState == .paused {
+                parts.append(String(localized: "torrents.status.paused"))
+            } else if torrent.activity == .seeding {
+                parts.append(String(localized: "torrents.status.seeding"))
+            } else if torrent.activity == .queued {
+                parts.append(String(localized: "torrents.status.queued"))
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Manages smooth window resize + saved full/compact geometry + optional
+/// Float-on-Top window level when switching between Full and Compact Mode.
+struct WindowModeGeometryBridge: NSViewRepresentable {
+    let compactMode: Bool
+    let floatOnTop: Bool
+
+    final class Coordinator {
+        var lastCompactMode: Bool?
+        var savedFullSize = NSSize(width: 960, height: 580)
+        var savedCompactSize = NSSize(width: 430, height: 520)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        NSView(frame: .zero)
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            guard let window = nsView.window else { return }
+            let coordinator = context.coordinator
+            window.level = (compactMode && floatOnTop) ? .floating : .normal
+
+            if let previous = coordinator.lastCompactMode, previous != compactMode {
+                let currentFrame = window.frame
+                if previous {
+                    coordinator.savedCompactSize = currentFrame.size
+                } else {
+                    coordinator.savedFullSize = currentFrame.size
+                }
+
+                let targetSize = compactMode ? coordinator.savedCompactSize : coordinator.savedFullSize
+                let newOriginY = currentFrame.maxY - targetSize.height
+                let targetFrame = NSRect(
+                    x: currentFrame.origin.x,
+                    y: newOriginY,
+                    width: targetSize.width,
+                    height: targetSize.height
+                )
+                window.minSize = compactMode
+                    ? NSSize(width: 360, height: 320)
+                    : NSSize(width: 860, height: 520)
+                window.setFrame(targetFrame, display: true, animate: true)
+            } else if coordinator.lastCompactMode == nil {
+                window.minSize = compactMode
+                    ? NSSize(width: 360, height: 320)
+                    : NSSize(width: 860, height: 520)
+                if compactMode && window.frame.width > 540 {
+                    let currentFrame = window.frame
+                    let targetSize = coordinator.savedCompactSize
+                    let targetFrame = NSRect(
+                        x: currentFrame.origin.x,
+                        y: currentFrame.maxY - targetSize.height,
+                        width: targetSize.width,
+                        height: targetSize.height
+                    )
+                    window.setFrame(targetFrame, display: true, animate: false)
+                }
+            }
+            coordinator.lastCompactMode = compactMode
         }
     }
 }

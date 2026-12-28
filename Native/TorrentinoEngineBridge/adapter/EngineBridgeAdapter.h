@@ -142,6 +142,22 @@ typedef NS_ENUM(NSInteger, TorrentinoEngineBridgeError) {
 - (nullable NSData *)requestResumeDataWithPayloadData:(NSData *)payloadData
 												error:(NSError *_Nullable *_Nullable)error;
 
+/// Saves serialized libtorrent session state (DHT routing table): returns
+/// {"session-state": base64}.
+- (nullable NSData *)saveSessionStateWithError:(NSError *_Nullable *_Nullable)error;
+
+/// Returns live per-tracker status/scrape rows for {"torrent-id"}.
+- (nullable NSData *)torrentTrackersWithPayloadData:(NSData *)payloadData
+											  error:(NSError *_Nullable *_Nullable)error;
+
+/// Returns live connected peer rows for {"torrent-id"}.
+- (nullable NSData *)torrentPeersWithPayloadData:(NSData *)payloadData
+										   error:(NSError *_Nullable *_Nullable)error;
+
+/// Returns live per-file downloaded bytes (metainfo order) for {"torrent-id"}.
+- (nullable NSData *)fileProgressWithPayloadData:(NSData *)payloadData
+										   error:(NSError *_Nullable *_Nullable)error;
+
 /// Returns the JSON HealthDTO snapshot (uptime, torrent count, rates, ...).
 - (nullable NSData *)healthWithError:(NSError *_Nullable *_Nullable)error;
 

@@ -46,6 +46,12 @@ enum SettingsApplyFlow {
         var proxyPort: String
         var proxyUsername: String
         var proxyPassword: String
+        var maxActiveDownloads: String = "4"
+        var maxActiveSeeds: String = "8"
+        var maxConnections: String = "400"
+        var announceToAllTrackers: Bool = true
+        var sequentialDownloadByDefault: Bool = false
+        var performanceProfile: EnginePerformanceProfile = .balanced
     }
 
     enum BuildFailure: Error, Equatable {
@@ -101,6 +107,9 @@ enum SettingsApplyFlow {
         }
         let port = UInt16(input.listenPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
         let proxyPortValue = UInt16(input.proxyPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let maxActiveDownloads = Int(input.maxActiveDownloads.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let maxActiveSeeds = Int(input.maxActiveSeeds.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let maxConnections = Int(input.maxConnections.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
 
         let candidate = EngineSettings(
             downloadDirectory: input.downloadDir,
@@ -120,7 +129,13 @@ enum SettingsApplyFlow {
                     ? nil
                     : input.proxyUsername.trimmingCharacters(in: .whitespacesAndNewlines),
                 password: nil
-            )
+            ),
+            maxActiveDownloads: maxActiveDownloads,
+            maxActiveSeeds: maxActiveSeeds,
+            maxConnections: maxConnections,
+            announceToAllTrackers: input.announceToAllTrackers,
+            sequentialDownloadByDefault: input.sequentialDownloadByDefault,
+            performanceProfile: input.performanceProfile
         )
 
         let errors = SettingsRules.validate(candidate)

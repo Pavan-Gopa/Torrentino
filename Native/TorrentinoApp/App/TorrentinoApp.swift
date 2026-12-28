@@ -103,12 +103,48 @@ struct TorrentinoApp: App {
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(AppContext.transfers.selectedTorrent == nil)
 
+                Button(String(localized: "torrents.action.recheck")) {
+                    if let id = AppContext.transfers.selectedTorrent?.id {
+                        Task { await AppContext.transfers.requestRecheck(id) }
+                    }
+                }
+                .disabled(AppContext.transfers.selectedTorrent == nil)
+
+                Button(String(localized: "torrents.action.sequential")) {
+                    if let torrent = AppContext.transfers.selectedTorrent {
+                        Task { await AppContext.transfers.toggleSequentialDownload(torrent) }
+                    }
+                }
+                .disabled(AppContext.transfers.selectedTorrent == nil)
+
                 Button(String(localized: "menu.torrent.inspector")) {
                     AppContext.transfers.toggleInspector()
                 }
                  .keyboardShortcut("i", modifiers: .command)
+
+                Divider()
+
+                Button(String(localized: "recovery.restart_engine")) {
+                    AppContext.transfers.restartEngineSafely()
+                }
             }
             CommandMenu(String(localized: "menu.view")) {
+                Button(String(localized: "menu.view.compact_mode")) {
+                    let key = TorrentinoWindowPreferences.compactModeKey
+                    let current = UserDefaults.standard.bool(forKey: key)
+                    UserDefaults.standard.set(!current, forKey: key)
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+
+                Button(String(localized: "menu.view.files_pane")) {
+                    let key = TorrentinoWindowPreferences.filesPaneVisibleKey
+                    let current = UserDefaults.standard.object(forKey: key) as? Bool ?? true
+                    UserDefaults.standard.set(!current, forKey: key)
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+
+                Divider()
+
                 Button(String(localized: "menu.view.toggle_inspector")) {
                     AppContext.transfers.toggleInspector()
                 }

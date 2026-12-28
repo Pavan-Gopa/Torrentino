@@ -115,24 +115,30 @@ public struct PersistedLocation: Codable, Sendable, Equatable {
     }
 }
 
-/// Per-torrent bandwidth limits and seed goals. nil means "not supplied";
-/// zero is the explicit unlimited value accepted by the engine for a field.
+/// Per-torrent bandwidth limits, seed goals, and download mode. nil means
+/// "not supplied"; zero is the explicit unlimited value accepted by the engine
+/// for bandwidth fields.
 public struct TransferLimits: Codable, Sendable, Equatable {
     public let maxDownloadBytesPerSec: Int64?
     public let maxUploadBytesPerSec: Int64?
     public let ratioLimit: Double?
     public let seedTimeSeconds: Int64?
+    /// Sequential piece order (plus first/last piece priority) so media files
+    /// can be previewed while downloading. nil preserves existing mode.
+    public let sequentialDownload: Bool?
 
     public init(
         maxDownloadBytesPerSec: Int64? = nil,
         maxUploadBytesPerSec: Int64? = nil,
         ratioLimit: Double? = nil,
-        seedTimeSeconds: Int64? = nil
+        seedTimeSeconds: Int64? = nil,
+        sequentialDownload: Bool? = nil
     ) {
         self.maxDownloadBytesPerSec = maxDownloadBytesPerSec
         self.maxUploadBytesPerSec = maxUploadBytesPerSec
         self.ratioLimit = ratioLimit
         self.seedTimeSeconds = seedTimeSeconds
+        self.sequentialDownload = sequentialDownload
     }
 
     /// The native bridge passes bandwidth limits to a signed C++ `int`.

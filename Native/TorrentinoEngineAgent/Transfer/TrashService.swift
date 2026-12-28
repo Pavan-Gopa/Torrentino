@@ -61,15 +61,16 @@ struct TrashService {
     ) -> TrashOutcome {
         let absolute = manifest.absolutePath(for: entry)
         // Chain first (Gate 7): every component from the save location down
-        // to the leaf must be a real directory/file right now.
+        // to the leaf must be a real directory/file right now. Anchoring on
+        // saveLocationPath distinguishes an unmounted/missing volume
+        // (.unavailableRoot) from a multi-file torrent directory that was
+        // never materialized or was already removed (.missing).
         if let issue = FileSafetyValidator.verifyChain(
-            root: manifest.payloadRootPath,
+            root: manifest.saveLocationPath,
             absolutePath: absolute
         ) {
-            if case .missing = issue {
-                if entry.kind == .directory || entry.fileIdentity == nil {
-                    return .trashed(relativePath: entry.relativePath, sizeBytes: 0)
-                }
+            if case .missing = issue, entry.kind == .directory || entry.fileIdentity == nil {
+                return .trashed(relativePath: entry.relativePath, sizeBytes: 0)
             }
             return .failed(failure(from: issue, path: absolute))
         }

@@ -2369,6 +2369,133 @@ final class WPSafeFileOperationsTests: TestProfileCase {
                        URL(fileURLWithPath: from.path).standardizedFileURL.path,
                        "guided recovery never rewrites the record")
     }
+
+    // MARK: - Regression coverage: .DS_Store, missing payload root, magnet deleteFiles, stale token cleanup
+
+    func testDSStoreAndPartsMetadataDoNotBlockDirectoryRemoval() async throws {
+        let engine = StubTransferEngine()
+        let bus = TransferEventBus(flushIntervalMilliseconds: 0)
+        let trash = RecordingTrashProvider(fakeTrashDirectory: profile.rootURL.appendingPathComponent("fake-trash-\(UUID().uuidString)"))
+        let (coordinator, _, _) = try await makeCoordinator(engine: engine, bus: bus, trashProvider: trash)
+        let saveLocation = try profile.subdirectory("sl-dsstore")
+        let payloadDir = saveLocation.appendingPathComponent("Show.S01")
+        let files = [("ep01.mkv", Int64(128)), ("ep02.mkv", Int64(256))]
+        try materializePayload(payloadDir, files: files)
+
+        // Simulate Finder creating .DS_Store and libtorrent creating a .parts file
+        try Data([0x00, 0x01]).write(to: payloadDir.appendingPathComponent(".DS_Store"))
+        try Data([0x02, 0x03]).write(to: payloadDir.appendingPathComponent(".~abc123.parts"))
+
+        let metainfo = MetainfoBuilder.multiFile(files: files, pieceLength: 256, piecesCount: 2, name: "Show.S01")
+        let recordID = try await addTorrentFile(coordinator, metainfo: metainfo, saveLocation: saveLocation)
+        let token = try await prepareRemoval(coordinator, recordID: recordID, deleteFiles: true)
+        let result = try await commitRemoval(coordinator, token: token)
+
+        XCTAssertEqual(result.outcome, .completed, "benign .DS_Store and .parts metadata must not block directory trash")
+        XCTAssertTrue(result.failedItems.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: payloadDir.path))
+        let snap = try await snapshot(coordinator)
+        XCTAssertNil(snap.torrents.first { $0.id == recordID })
+    }
+
+    func testMissingMultiFilePayloadUnderExistingSaveLocationSucceeds() async throws {
+        let engine = StubTransferEngine()
+        let bus = TransferEventBus(flushIntervalMilliseconds: 0)
+        let trash = RecordingTrashProvider(fakeTrashDirectory: profile.rootURL.appendingPathComponent("fake-trash-\(UUID().uuidString)"))
+        let (coordinator, _, _) = try await makeCoordinator(engine: engine, bus: bus, trashProvider: trash)
+        let saveLocation = try profile.subdirectory("sl-missing-folder")
+
+        // Never materialize payloadDir on disk (e.g. user already deleted folder in Finder or never started).
+        let files = [("ep01.mkv", Int64(128)), ("ep02.mkv", Int64(256))]
+        let metainfo = MetainfoBuilder.multiFile(files: files, pieceLength: 256, piecesCount: 2, name: "Gone.S01")
+        let recordID = try await addTorrentFile(coordinator, metainfo: metainfo, saveLocation: saveLocation)
+        let token = try await prepareRemoval(coordinator, recordID: recordID, deleteFiles: true)
+        let result = try await commitRemoval(coordinator, token: token)
+
+        XCTAssertEqual(result.outcome, .completed, "missing multi-file folder under an existing saveLocation must not fail with unavailable_root")
+        XCTAssertTrue(result.failedItems.isEmpty)
+        let snap = try await snapshot(coordinator)
+        XCTAssertNil(snap.torrents.first { $0.id == recordID })
+    }
+
+    func testRecordOnlyRemovalCancelsStalePendingTokens() async throws {
+        let engine = StubTransferEngine()
+        let bus = TransferEventBus(flushIntervalMilliseconds: 0)
+        let trash = RecordingTrashProvider(fakeTrashDirectory: profile.rootURL.appendingPathComponent("fake-trash-\(UUID().uuidString)"))
+        let (coordinator, store, _) = try await makeCoordinator(engine: engine, bus: bus, trashProvider: trash)
+        let saveLocation = try profile.subdirectory("sl-stale-pending")
+        let payloadDir = saveLocation.appendingPathComponent("KeepMe")
+        let files = [("a.mkv", Int64(64))]
+        try materializePayload(payloadDir, files: files)
+        try Data([0x99]).write(to: payloadDir.appendingPathComponent("my-notes.txt"))
+
+        let metainfo = MetainfoBuilder.multiFile(files: files, pieceLength: 256, piecesCount: 1, name: "KeepMe")
+        let recordID = try await addTorrentFile(coordinator, metainfo: metainfo, saveLocation: saveLocation)
+
+        // First deleteFiles removal fails partially because of user's extra my-notes.txt
+        let failedToken = try await prepareRemoval(coordinator, recordID: recordID, deleteFiles: true)
+        let partial = try await commitRemoval(coordinator, token: failedToken)
+        XCTAssertEqual(partial.outcome, .partial)
+
+        // User chooses "Remove from List" (deleteFiles: false) — stale pending token must cancel cleanly
+        let listOnlyToken = try await prepareRemoval(coordinator, recordID: recordID, deleteFiles: false)
+        let completed = try await commitRemoval(coordinator, token: listOnlyToken)
+        XCTAssertEqual(completed.outcome, .completed)
+
+        let pending = try await store.pendingRemovalTokens()
+        XCTAssertTrue(pending.isEmpty, "removing record must settle/cancel stale pending tokens for that record")
+    }
+
+    func testEmptyTorrentIDAlertDecodesToNilAndFetchFilesSortsNaturally() async throws {
+        let json = Data(#"{"kind":"session","torrent-id":"","message":"listen ok"}"#.utf8)
+        let decoded = try JSONDecoder().decode(EngineAlertDTO.self, from: json)
+        XCTAssertNil(decoded.torrentID, "empty torrent-id on session alerts must decode as nil, never an orphan handle")
+
+        let engine = StubTransferEngine()
+        let bus = TransferEventBus(flushIntervalMilliseconds: 0)
+        let (coordinator, _, _) = try await makeCoordinator(engine: engine, bus: bus)
+        let saveLocation = try profile.subdirectory("sl-sort")
+        let files = [
+            ("Show E10.mkv", Int64(100)),
+            ("Show E02.mkv", Int64(100)),
+            ("Extras/behind.mkv", Int64(50)),
+            ("Show E01.mkv", Int64(100)),
+        ]
+        let metainfo = MetainfoBuilder.multiFile(files: files, pieceLength: 256, piecesCount: 2, name: "Show")
+        let recordID = try await addTorrentFile(coordinator, metainfo: metainfo, saveLocation: saveLocation)
+
+        let req = IPCEnvelope.request(.fetchFiles(FetchFilesRequest(
+            requestID: RequestID(),
+            recordID: recordID,
+            cursor: nil,
+            pageSize: 50,
+            expectedRevision: 0
+        )))
+        let replyData = await coordinator.processCommand(try JSONEncoder().encode(req))
+        let envelope = try JSONDecoder().decode(IPCEnvelope.self, from: replyData)
+        guard case .success(.files(let page)) = envelope.result else {
+            return XCTFail("expected files page")
+        }
+        XCTAssertEqual(page.items.map(\.name), ["Extras", "Show E01.mkv", "Show E02.mkv", "Show E10.mkv"])
+    }
+
+    func testQueueOverflowUsesHealthyQueuedStateAndBatchPumpContiguousDelta() async throws {
+        let engine = StubTransferEngine()
+        let bus = TransferEventBus(flushIntervalMilliseconds: 0)
+        let (coordinator, _, _) = try await makeCoordinator(engine: engine, bus: bus)
+        let saveLocation = try profile.subdirectory("sl-queue")
+
+        var ids: [TorrentRecordID] = []
+        for idx in 1...5 {
+            let metainfo = MetainfoBuilder.singleFile(name: "file-\(idx).bin", size: 256, pieceLength: 256, piecesCount: 1)
+            let id = try await addTorrentFile(coordinator, metainfo: metainfo, saveLocation: saveLocation)
+            ids.append(id)
+        }
+        let snap = try await snapshot(coordinator)
+        let fifth = snap.torrents.first { $0.id == ids[4] }
+        XCTAssertEqual(fifth?.activity, .queued, "5th concurrent download should enter queued state, not error")
+        XCTAssertEqual(fifth?.health, .healthy, "queue waiting is healthy, not resourceConstrained")
+    }
 }
 
 // MARK: - Actor-safe hook firing probe (pause-hook reentrancy tests)

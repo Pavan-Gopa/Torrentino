@@ -30,6 +30,14 @@ struct SettingsView: View {
     @State private var proxyUsername: String = ""
     @State private var proxyPassword: String = ""
 
+    // Transfers / engine tuning
+    @State private var maxActiveDownloads: String = "4"
+    @State private var maxActiveSeeds: String = "8"
+    @State private var maxConnections: String = "400"
+    @State private var announceToAllTrackers: Bool = true
+    @State private var sequentialDownloadByDefault: Bool = false
+    @State private var performanceProfile: EnginePerformanceProfile = .balanced
+
     // Notifications
     @State private var notifyComplete: Bool = true
     @State private var notifyAllComplete: Bool = true
@@ -202,10 +210,51 @@ struct SettingsView: View {
 
     private var transfersTab: some View {
         Form {
-            Section(String(localized: "settings.transfers.behavior")) {
-                Text(String(localized: "settings.transfers.info"))
+            Section(String(localized: "settings.transfers.engine_profile")) {
+                Picker(String(localized: "settings.transfers.performance_profile"), selection: $performanceProfile) {
+                    Text(String(localized: "settings.transfers.profile.low_power")).tag(EnginePerformanceProfile.lowPower)
+                    Text(String(localized: "settings.transfers.profile.balanced")).tag(EnginePerformanceProfile.balanced)
+                    Text(String(localized: "settings.transfers.profile.high_speed")).tag(EnginePerformanceProfile.highSpeed)
+                }
+                .pickerStyle(.segmented)
+                Text(profileDescription)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Section(String(localized: "settings.transfers.queue_and_peers")) {
+                LabeledContent(String(localized: "settings.transfers.max_active_downloads")) {
+                    TextField("4", text: $maxActiveDownloads)
+                        .frame(width: 72)
+                        .textFieldStyle(.roundedBorder)
+                }
+                LabeledContent(String(localized: "settings.transfers.max_active_seeds")) {
+                    TextField("8", text: $maxActiveSeeds)
+                        .frame(width: 72)
+                        .textFieldStyle(.roundedBorder)
+                }
+                LabeledContent(String(localized: "settings.transfers.max_connections")) {
+                    TextField("400", text: $maxConnections)
+                        .frame(width: 72)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+
+            Section(String(localized: "settings.transfers.behavior")) {
+                Toggle(String(localized: "settings.transfers.announce_all_trackers"), isOn: $announceToAllTrackers)
+                Toggle(String(localized: "settings.transfers.sequential_default"), isOn: $sequentialDownloadByDefault)
+            }
+        }
+    }
+
+    private var profileDescription: String {
+        switch performanceProfile {
+        case .lowPower:
+            return String(localized: "settings.transfers.profile.low_power.desc")
+        case .balanced:
+            return String(localized: "settings.transfers.profile.balanced.desc")
+        case .highSpeed:
+            return String(localized: "settings.transfers.profile.high_speed.desc")
         }
     }
 
@@ -300,6 +349,12 @@ struct SettingsView: View {
         proxyHost = settings.proxy.host
         proxyPort = String(settings.proxy.port)
         proxyUsername = settings.proxy.username ?? ""
+        maxActiveDownloads = String(settings.maxActiveDownloads)
+        maxActiveSeeds = String(settings.maxActiveSeeds)
+        maxConnections = String(settings.maxConnections)
+        announceToAllTrackers = settings.announceToAllTrackers
+        sequentialDownloadByDefault = settings.sequentialDownloadByDefault
+        performanceProfile = settings.performanceProfile
     }
 
     private func applySettings() {
@@ -326,7 +381,13 @@ struct SettingsView: View {
             proxyHost: proxyHost,
             proxyPort: proxyPort,
             proxyUsername: proxyUsername,
-            proxyPassword: proxyPassword
+            proxyPassword: proxyPassword,
+            maxActiveDownloads: maxActiveDownloads,
+            maxActiveSeeds: maxActiveSeeds,
+            maxConnections: maxConnections,
+            announceToAllTrackers: announceToAllTrackers,
+            sequentialDownloadByDefault: sequentialDownloadByDefault,
+            performanceProfile: performanceProfile
         )
         let request: ApplySettingsRequest
         switch SettingsApplyFlow.makeRequest(from: form, expectedRevision: settingsRevision) {
@@ -374,6 +435,9 @@ struct SettingsView: View {
         case "listenPort": return String(localized: "settings.field.listen_port")
         case "proxyHost": return String(localized: "settings.field.proxy_host")
         case "proxyPort": return String(localized: "settings.field.proxy_port")
+        case "maxActiveDownloads": return String(localized: "settings.transfers.max_active_downloads")
+        case "maxActiveSeeds": return String(localized: "settings.transfers.max_active_seeds")
+        case "maxConnections": return String(localized: "settings.transfers.max_connections")
         default: return String(localized: "settings.field.value")
         }
     }

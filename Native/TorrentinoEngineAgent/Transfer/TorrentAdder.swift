@@ -138,7 +138,9 @@ public enum TorrentAdder {
         savePath: String,
         paused: Bool,
         privateTorrent: Bool = false,
-        priorities: [UInt8]? = nil
+        priorities: [UInt8]? = nil,
+        resumeData: Data? = nil,
+        sequentialDownload: Bool = false
     ) -> AddSpecificationDTO {
         let enableDHT = privateTorrent ? false : nil
         let enablePEX = privateTorrent ? false : nil
@@ -152,7 +154,9 @@ public enum TorrentAdder {
                 enableDHT: enableDHT,
                 enablePEX: enablePEX,
                 enableLSD: enableLSD,
-                filePriorities: priorities
+                filePriorities: priorities,
+                resumeData: resumeData,
+                sequentialDownload: sequentialDownload
             )
         }
         if let infoHashV1 = identity.infoHashV1 {
@@ -163,7 +167,9 @@ public enum TorrentAdder {
                 paused: paused,
                 enableDHT: enableDHT,
                 enablePEX: enablePEX,
-                enableLSD: enableLSD
+                enableLSD: enableLSD,
+                resumeData: resumeData,
+                sequentialDownload: sequentialDownload
             )
         }
         return AddSpecificationDTO(
@@ -173,7 +179,9 @@ public enum TorrentAdder {
             paused: paused,
             enableDHT: enableDHT,
             enablePEX: enablePEX,
-            enableLSD: enableLSD
+            enableLSD: enableLSD,
+            resumeData: resumeData,
+            sequentialDownload: sequentialDownload
         )
     }
 

@@ -9,10 +9,19 @@
 
 import SwiftUI
 
+enum TorrentinoWindowPreferences {
+    static let compactModeKey = "torrentino.ui.compactMode"
+    static let compactFloatOnTopKey = "torrentino.ui.compactFloatOnTop"
+    static let filesPaneVisibleKey = "torrentino.filesPane.visible"
+}
+
 struct ContentView: View {
     @EnvironmentObject private var viewModel: EngineViewModel
     @StateObject private var transfers: TorrentListViewModel
     @State private var createSheetPresetSourcePath: String?
+    @AppStorage(TorrentinoWindowPreferences.compactModeKey) private var compactMode = false
+    @AppStorage(TorrentinoWindowPreferences.compactFloatOnTopKey) private var compactFloatOnTop = false
+
     init() {
         _transfers = StateObject(wrappedValue: AppContext.transfers)
     }
@@ -35,7 +44,16 @@ struct ContentView: View {
                 }
             }
         }
-        .frame(minWidth: 860, minHeight: 520)
+        .frame(
+            minWidth: compactMode ? 360 : 860,
+            minHeight: compactMode ? 320 : 520
+        )
+        .background(
+            WindowModeGeometryBridge(
+                compactMode: compactMode,
+                floatOnTop: compactFloatOnTop
+            )
+        )
         .sheet(isPresented: $transfers.showAddSheet) {
             AddTorrentSheet(viewModel: transfers)
         }

@@ -214,6 +214,37 @@ public actor EngineCoordinator {
         return try decode(ResumeDataDTO.self, from: response)
     }
 
+    /// Saves serialized libtorrent session state (DHT routing table).
+    public func saveSessionState() throws -> SessionStateDTO {
+        guard started else { throw EngineCoordinatorError.notStarted }
+        let response = try envelope { try adapter.saveSessionState() }
+        return try decode(SessionStateDTO.self, from: response)
+    }
+
+    /// Returns live tracker status/scrape entries for a torrent.
+    public func torrentTrackers(torrentID: String) throws -> [TrackerStatusBridgeDTO] {
+        guard started else { return [] }
+        let payload = try encode(TorrentIDPayload(torrentID: torrentID))
+        let response = try envelope { try adapter.torrentTrackers(withPayloadData: payload) }
+        return try decode([TrackerStatusBridgeDTO].self, from: response)
+    }
+
+    /// Returns live connected peer rows for a torrent.
+    public func torrentPeers(torrentID: String) throws -> [PeerInfoBridgeDTO] {
+        guard started else { return [] }
+        let payload = try encode(TorrentIDPayload(torrentID: torrentID))
+        let response = try envelope { try adapter.torrentPeers(withPayloadData: payload) }
+        return try decode([PeerInfoBridgeDTO].self, from: response)
+    }
+
+    /// Returns live per-file downloaded bytes (metainfo order) for a torrent.
+    public func fileProgress(torrentID: String) throws -> [Int64] {
+        guard started else { return [] }
+        let payload = try encode(TorrentIDPayload(torrentID: torrentID))
+        let response = try envelope { try adapter.fileProgress(withPayloadData: payload) }
+        return try decode([Int64].self, from: response)
+    }
+
     /// Returns the engine health snapshot.
     public func health() throws -> HealthDTO {
         let response = try envelope { try adapter.health() }
@@ -235,9 +266,26 @@ public actor EngineCoordinator {
 
     public static func sessionConfiguration(
         for settings: EngineSettings,
-        budget: EngineResourceBudget = .balanced
+        budget: EngineResourceBudget = .balanced,
+        sessionState: Data? = nil
     ) -> SessionConfigurationDTO {
-        SessionConfigurationDTO(
+        // Under thermal/memory/Low Power pressure (acceptsHeavyWork == false),
+        // enforce the budget ceiling; when healthy, honor the user's configured
+        // concurrency and connection targets.
+        let effectiveMaxConnections = budget.acceptsHeavyWork
+            ? max(10, settings.maxConnections)
+            : max(1, min(budget.maxPeerConnections, settings.maxConnections))
+        let effectiveActiveDownloads = budget.acceptsHeavyWork
+            ? max(1, settings.maxActiveDownloads)
+            : max(1, min(budget.maxActiveDownloads, settings.maxActiveDownloads))
+        let effectiveActiveSeeds = budget.acceptsHeavyWork
+            ? max(1, settings.maxActiveSeeds)
+            : max(1, min(budget.maxActiveSeeds, settings.maxActiveSeeds))
+        let effectiveProfile = budget.acceptsHeavyWork
+            ? settings.performanceProfile.rawValue
+            : EnginePerformanceProfile.lowPower.rawValue
+
+        return SessionConfigurationDTO(
             listenPort: Int(settings.listenPort),
             downloadDir: settings.downloadDirectory,
             enableDHT: settings.dhtEnabled,
@@ -245,9 +293,9 @@ public actor EngineCoordinator {
             enableUPnP: settings.upnpEnabled,
             enableNATPMP: settings.natPmpEnabled,
             encryptionEnabled: settings.encryptionEnabled,
-            maxConnections: max(1, budget.maxPeerConnections),
-            maxActiveDownloads: max(1, budget.maxActiveDownloads),
-            maxActiveSeeds: max(1, budget.maxActiveSeeds),
+            maxConnections: effectiveMaxConnections,
+            maxActiveDownloads: effectiveActiveDownloads,
+            maxActiveSeeds: effectiveActiveSeeds,
             maxConnectionAttempts: max(0, budget.maxConnectionAttempts),
             cacheBytes: max(1, budget.cacheBytes),
             alertQueueSize: UInt32(clamping: max(1, budget.alertDrainBatch * 4)),
@@ -261,7 +309,10 @@ public actor EngineCoordinator {
                 // SEC-1 memory-only credential: forwarded across the PIMPL
                 // boundary into the libtorrent pack; never persisted.
                 password: settings.proxy.password
-            )
+            ),
+            announceToAllTrackers: settings.announceToAllTrackers,
+            performanceProfile: effectiveProfile,
+            sessionState: sessionState
         )
     }
 

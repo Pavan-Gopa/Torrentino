@@ -144,6 +144,7 @@ final class TorrentListViewModel: ObservableObject {
     private(set) var directoryStack: [String] = []
     private var fileCursor: PageCursor?
     private var filesLoadRequestID = UUID()
+    private var lastLiveFilesRefreshAt = Date.distantPast
     private var eventHandler: (@Sendable ([EngineEventV1]) -> Void)?
     private var recoveryInFlight = false
     /// Push events are authoritative but intentionally best-effort. This
@@ -199,12 +200,9 @@ final class TorrentListViewModel: ObservableObject {
         for torrent in torrents {
             downloadBytesPerSec += torrent.rates.downloadBytesPerSec
             uploadBytesPerSec += torrent.rates.uploadBytesPerSec
-            switch torrent.activity {
-            case .downloading, .fetchingMetadata, .checking, .queued: downloading += 1
-            case .seeding: seeding += 1
-            case .pendingAdd, .moving, .removing, .idle: break
-            }
-            if torrent.desiredState == .paused { paused += 1 }
+            if TorrentListFilter.downloading.matches(torrent) { downloading += 1 }
+            if TorrentListFilter.seeding.matches(torrent) { seeding += 1 }
+            if TorrentListFilter.paused.matches(torrent) { paused += 1 }
         }
         return TorrentStatusBarModel(
             downloadBytesPerSec: downloadBytesPerSec,
@@ -384,6 +382,13 @@ final class TorrentListViewModel: ObservableObject {
                 engineRevision = delta.engineRevision
                 torrents = torrents.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
                 changedAuthoritativeState = true
+                if selection.count == 1,
+                   let selectedID = selection.first,
+                   delta.updated.contains(where: { $0.id == selectedID && $0.activity == .downloading }),
+                   Date().timeIntervalSince(lastLiveFilesRefreshAt) >= 1.5 {
+                    lastLiveFilesRefreshAt = Date()
+                    Task { await refreshFilesProgress(for: selectedID) }
+                }
             case .torrentAdded(let payload):
                 upsert(payload.snapshot)
                 engineRevision = max(engineRevision, payload.engineRevision)
@@ -637,13 +642,15 @@ final class TorrentListViewModel: ObservableObject {
         }
     }
 
-    private func recoverFromFullSnapshot() async {
+    private func recoverFromFullSnapshot(bumpGeneration: Bool = false) async {
         guard !recoveryInFlight else { return }
         recoveryInFlight = true
         defer { recoveryInFlight = false }
         do {
             try await fetchFullSnapshot()
-            connectionGeneration &+= 1
+            if bumpGeneration {
+                connectionGeneration &+= 1
+            }
         } catch let error as EngineClientError {
             if Self.isTransportFailure(error) {
                 // Transport died mid-recovery: same truthful landing state as
@@ -664,7 +671,7 @@ final class TorrentListViewModel: ObservableObject {
         // An in-flight creator op died with the previous agent process; there
         // will be no matching operationCompleted, so fail the sheet closed.
         failActiveCreatorAfterAgentLoss()
-        await recoverFromFullSnapshot()
+        await recoverFromFullSnapshot(bumpGeneration: true)
         // A fresh engine session may hold unsettled removal batches (Gate 4/9).
         await refreshPendingRemovals()
     }
@@ -1308,6 +1315,41 @@ final class TorrentListViewModel: ObservableObject {
         connectionNote = String(localized: "reveal.missingPath")
     }
 
+    func dismissRemovalResult() {
+        lastRemovalResult = nil
+    }
+
+    func removeRecordOnly(_ recordID: TorrentRecordID) {
+        lastRemovalResult = nil
+        _ = removeIDs([recordID], deleteFiles: false)
+    }
+
+    func revealTorrent(id recordID: TorrentRecordID) {
+        guard let torrent = torrents.first(where: { $0.id == recordID }) else { return }
+        revealTorrentFolder(torrent)
+    }
+
+    /// Reveals a single file or subdirectory from the Files pane in Finder.
+    func revealFileInFinder(_ entry: FileEntry) {
+        guard let torrent = selectedTorrent else { return }
+        let base = URL(fileURLWithPath: torrent.saveLocation.path)
+        let fileManager = FileManager.default
+
+        let directURL = base.appendingPathComponent(entry.relativePath)
+        if fileManager.fileExists(atPath: directURL.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([directURL])
+            return
+        }
+
+        let nestedURL = base.appendingPathComponent(torrent.displayName).appendingPathComponent(entry.relativePath)
+        if fileManager.fileExists(atPath: nestedURL.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([nestedURL])
+            return
+        }
+
+        revealTorrentFolder(torrent)
+    }
+
     /// WP-13: opens a single file from the files pane with the default macOS
     /// application (e.g. .mkv in the default video player). Called only from
     /// explicit row activation (double-click) — plain selection and checkbox
@@ -1373,9 +1415,101 @@ final class TorrentListViewModel: ObservableObject {
         let command = EngineCommandV1.setLimits(SetLimitsRequest(requestID: RequestID(), idempotencyKey: IdempotencyKey(), recordID: recordID, limits: limits))
         do {
             _ = try await client.sendCommand(command)
+            await refreshAuthoritativeSnapshotAfterMutation()
             commandError = nil
         } catch {
             surfaceCommandError(error, fallback: "limits.failed")
+        }
+    }
+
+    func toggleSequentialDownload(_ torrent: TorrentSnapshot) async {
+        let next = !(torrent.limits.sequentialDownload ?? false)
+        let updated = TorrentinoIPC.TransferLimits(
+            maxDownloadBytesPerSec: torrent.limits.maxDownloadBytesPerSec,
+            maxUploadBytesPerSec: torrent.limits.maxUploadBytesPerSec,
+            ratioLimit: nil,
+            seedTimeSeconds: nil,
+            sequentialDownload: next
+        )
+        await setLimits(torrent.id, limits: updated)
+    }
+
+    func requestRecheck(_ recordID: TorrentRecordID) async {
+        let command = EngineCommandV1.requestRecheck(RequestRecheckRequest(
+            requestID: RequestID(),
+            idempotencyKey: IdempotencyKey(),
+            recordID: recordID
+        ))
+        do {
+            _ = try await client.sendCommand(command)
+            await refreshAuthoritativeSnapshotAfterMutation()
+            commandError = nil
+        } catch {
+            surfaceCommandError(error, fallback: "recheck.failed")
+        }
+    }
+
+    func moveStorage(_ recordID: TorrentRecordID, to destinationPath: String) async {
+        let command = EngineCommandV1.moveStorage(MoveStorageRequest(
+            requestID: RequestID(),
+            idempotencyKey: IdempotencyKey(),
+            recordID: recordID,
+            destination: PersistedLocation(path: destinationPath)
+        ))
+        do {
+            _ = try await client.sendCommand(command)
+            await refreshAuthoritativeSnapshotAfterMutation()
+            commandError = nil
+        } catch {
+            surfaceCommandError(error, fallback: "move.failed")
+        }
+    }
+
+    func fetchPeers(for torrent: TorrentSnapshot) async -> [PeerEntry] {
+        do {
+            let command = EngineCommandV1.fetchPeers(FetchPeersRequest(
+                requestID: RequestID(),
+                recordID: torrent.id,
+                cursor: nil,
+                pageSize: 100,
+                peerSnapshotToken: UUID().uuidString
+            ))
+            guard case .peers(let page) = try await client.sendCommand(command) else {
+                return []
+            }
+            return page.items
+        } catch {
+            return []
+        }
+    }
+
+    /// Quietly updates per-file downloaded progress without flashing the
+    /// loading spinner.
+    private func refreshFilesProgress(for recordID: TorrentRecordID) async {
+        guard let torrent = torrents.first(where: { $0.id == recordID }),
+              selection.count == 1,
+              selection.first == recordID else { return }
+        let requestedStack = directoryStack
+        let cursor = FileCursor(directoryStack: requestedStack, token: nil)
+        let command = EngineCommandV1.fetchFiles(
+            FetchFilesRequest(
+                requestID: RequestID(),
+                recordID: recordID,
+                cursor: cursor,
+                pageSize: 200,
+                expectedRevision: torrent.revision
+            )
+        )
+        do {
+            guard case .files(let page) = try await client.sendCommand(command) else { return }
+            guard selection.count == 1,
+                  selection.first == recordID,
+                  directoryStack == requestedStack else { return }
+            files = page.items
+            fileCursor = page.nextCursor
+            fileRevision = page.revision
+        } catch {
+            // Silent refresh: keep existing rows visible.
         }
     }
 

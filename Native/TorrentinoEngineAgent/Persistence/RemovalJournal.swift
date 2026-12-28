@@ -173,6 +173,28 @@ extension PersistenceStore {
         _ = try statement.step()
     }
 
+    /// Cancels any other pending removal tokens for a record once the record
+    /// itself has been removed (e.g., via record-only removal after a partial
+    /// file-trash failure) and clears their trash journal rows.
+    func cancelPendingRemovalTokens(forRecordID recordID: String, excludingToken: String? = nil, at completedAt: Int64) throws {
+        try requireOpen()
+        let select = try prepare("""
+            SELECT token FROM removal_tokens
+            WHERE record_id = ? AND status = 'pending'
+            """)
+        try select.bindText(recordID, index: 1)
+        var staleTokens: [String] = []
+        while try select.step() == .row {
+            if let token = select.columnText(0), token != excludingToken {
+                staleTokens.append(token)
+            }
+        }
+        for token in staleTokens {
+            try markRemovalTokenCancelled(token: token, at: completedAt)
+            try deleteTrashJournal(token: token)
+        }
+    }
+
     /// Atomically writes the batch outcome together with the final status, so
     /// an idempotent replay can reconstruct the exact RemovalBatchResult.
     /// WP-10 (Gate 8): the settle is fail-closed — a throwing failpoint aborts

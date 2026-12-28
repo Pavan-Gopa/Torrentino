@@ -192,7 +192,10 @@ public actor RedactedLogFileManager {
             let handle = try prepareCurrentFileHandle()
             try handle.seekToEnd()
             try handle.write(contentsOf: data)
-            try handle.synchronize()
+            let normalizedLevel = level.lowercased()
+            if normalizedLevel == "error" || normalizedLevel == "fault" {
+                try handle.synchronize()
+            }
 
             // Check if rotation is needed
             let offset = try handle.offset()
@@ -206,7 +209,9 @@ public actor RedactedLogFileManager {
 
     /// Actor hop used as a deterministic barrier by disposable observability
     /// tests. Log writes are serialized before this no-op returns.
-    public func flush() {}
+    public func flush() {
+        try? currentFileHandle?.synchronize()
+    }
 
     /// Fetches all active and rotated log file URLs.
     public func allLogFileURLs() -> [URL] {
